@@ -30,6 +30,12 @@ export interface StoredProcedureInfo {
   fullName: string;
 }
 
+export interface TriggerInfo {
+  schema: string;
+  tableName: string;
+  name: string;
+}
+
 export interface ColumnInfo {
   name: string;
   dataType: string;

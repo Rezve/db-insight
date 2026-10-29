@@ -18,18 +18,20 @@ import {
   History,
   Search,
   X,
+  Zap,
 } from "lucide-react";
-import type { TableInfo, StoredProcedureInfo } from "@/types/db";
+import type { TableInfo, StoredProcedureInfo, TriggerInfo } from "@/types/db";
 import { useEngine } from "@/contexts/engine-context";
 
-type Section = "tables" | "views" | "procedures";
+type Section = "tables" | "views" | "procedures" | "triggers";
 
 interface SidebarProps {
   tables: TableInfo[];
   storedProcedures: StoredProcedureInfo[];
+  triggers: TriggerInfo[];
 }
 
-export default function Sidebar({ tables, storedProcedures }: SidebarProps) {
+export default function Sidebar({ tables, storedProcedures, triggers }: SidebarProps) {
   const { capabilities } = useEngine();
   const pathname = usePathname();
   const [activeSection, setActiveSection] = useState<Section | null>(null);
@@ -37,6 +39,7 @@ export default function Sidebar({ tables, storedProcedures }: SidebarProps) {
   const [tableSearch, setTableSearch] = useState("");
   const [viewSearch, setViewSearch] = useState("");
   const [procedureSearch, setProcedureSearch] = useState("");
+  const [triggerSearch, setTriggerSearch] = useState("");
 
   const baseTables = useMemo(() => tables.filter((t) => t.type !== "VIEW"), [tables]);
   const views = useMemo(() => tables.filter((t) => t.type === "VIEW"), [tables]);
@@ -53,10 +56,12 @@ export default function Sidebar({ tables, storedProcedures }: SidebarProps) {
     setTableSearch("");
     setViewSearch("");
     setProcedureSearch("");
+    setTriggerSearch("");
   };
   const toggleTables = () => toggleSection("tables");
   const toggleViews = () => toggleSection("views");
   const toggleProcedures = () => toggleSection("procedures");
+  const toggleTriggers = () => toggleSection("triggers");
 
   const filteredTables = useMemo(() => filterByName(baseTables, tableSearch), [baseTables, tableSearch]);
   const filteredViews = useMemo(() => filterByName(views, viewSearch), [views, viewSearch]);
@@ -69,6 +74,19 @@ export default function Sidebar({ tables, storedProcedures }: SidebarProps) {
 
   const showSchemaGroups = capabilities.schemas && tablesBySchema.length > 1;
   const showViewSchemaGroups = capabilities.schemas && viewsBySchema.length > 1;
+
+  const filteredTriggers = useMemo(() => {
+    if (!triggerSearch) return triggers;
+    const q = triggerSearch.toLowerCase();
+    return triggers.filter(
+      (t) =>
+        t.name.toLowerCase().includes(q) ||
+        t.tableName.toLowerCase().includes(q) ||
+        t.schema.toLowerCase().includes(q),
+    );
+  }, [triggers, triggerSearch]);
+  const triggersBySchema = useMemo(() => groupBySchema(filteredTriggers), [filteredTriggers]);
+  const showTriggerSchemaGroups = capabilities.schemas && triggersBySchema.length > 1;
 
   const pq = procedureSearch.toLowerCase();
   const filteredProcedures = procedureSearch
@@ -348,6 +366,81 @@ export default function Sidebar({ tables, storedProcedures }: SidebarProps) {
             )}
           </div>
 
+          {/* Triggers — collected from every table, shown as table.trigger */}
+          <div className={cn("flex flex-col px-3", activeSection === "triggers" && "flex-1 min-h-0")}>
+            <button
+              onClick={toggleTriggers}
+              className="flex items-center gap-1 text-xs font-semibold text-muted-foreground uppercase tracking-wider px-2 py-1 w-full hover:text-foreground transition-colors"
+            >
+              <ChevronDown
+                className={cn(
+                  "h-3.5 w-3.5 transition-transform",
+                  activeSection === "triggers" && "rotate-180",
+                )}
+              />
+              Triggers ({triggers.length})
+            </button>
+            {activeSection === "triggers" && (
+              <>
+                <div className="relative mb-1.5 px-2">
+                  <Search className="absolute left-4 top-1/2 -translate-y-1/2 h-3 w-3 text-muted-foreground pointer-events-none" />
+                  <input
+                    value={triggerSearch}
+                    onChange={(e) => setTriggerSearch(e.target.value)}
+                    placeholder="Filter triggers…"
+                    className="w-full pl-6 pr-5 py-1 text-xs rounded-md bg-zinc-100 dark:bg-zinc-800 border-0 outline-none focus:ring-1 focus:ring-primary/50 placeholder:text-muted-foreground"
+                  />
+                  {triggerSearch && (
+                    <button
+                      onClick={() => setTriggerSearch("")}
+                      className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+                    >
+                      <X className="h-3 w-3" />
+                    </button>
+                  )}
+                </div>
+                <ScrollArea className="flex-1 min-h-0">
+                  <nav className="space-y-0.5 pr-2">
+                    {triggersBySchema.map(([schemaName, schemaTriggers]) => (
+                    <div key={schemaName} className="space-y-0.5">
+                    {showTriggerSchemaGroups && (
+                      <p className="px-2 pt-2 pb-0.5 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                        {schemaName}
+                      </p>
+                    )}
+                    {schemaTriggers.map((trigger) => {
+                      const href = triggerHref(trigger);
+                      const isActive = pathname === href;
+                      const label = `${trigger.tableName}.${trigger.name}`;
+                      return (
+                        <Link
+                          key={href}
+                          href={href}
+                          className={cn(
+                            "flex items-center gap-2 rounded-md px-2 py-1.5 text-sm transition-colors min-w-0",
+                            isActive
+                              ? "bg-primary/10 text-primary font-medium"
+                              : "text-zinc-600 hover:bg-zinc-100 dark:text-zinc-400 dark:hover:bg-zinc-800",
+                          )}
+                        >
+                          <Zap className="h-3.5 w-3.5 flex-shrink-0" />
+                          <span className="truncate min-w-0 flex-1" title={`${trigger.schema}.${label}`}>
+                            {label}
+                          </span>
+                        </Link>
+                      );
+                    })}
+                    </div>
+                    ))}
+                    {filteredTriggers.length === 0 && (
+                      <p className="px-2 py-2 text-xs text-muted-foreground">No triggers found.</p>
+                    )}
+                  </nav>
+                </ScrollArea>
+              </>
+            )}
+          </div>
+
         </div>
       )}
     </aside>
@@ -362,8 +455,13 @@ function filterByName(items: TableInfo[], search: string): TableInfo[] {
   );
 }
 
-function groupBySchema(items: TableInfo[]): [string, TableInfo[]][] {
-  const groups = new Map<string, TableInfo[]>();
+// Schema, table and trigger as separate path segments: names may contain dots.
+function triggerHref(t: TriggerInfo): string {
+  return `/dashboard/triggers/${[t.schema, t.tableName, t.name].map(encodeURIComponent).join("/")}`;
+}
+
+function groupBySchema<T extends { schema: string }>(items: T[]): [string, T[]][] {
+  const groups = new Map<string, T[]>();
   for (const t of items) {
     if (!groups.has(t.schema)) groups.set(t.schema, []);
     groups.get(t.schema)!.push(t);

@@ -12,17 +12,18 @@ import { SchemaProvider } from "@/contexts/schema-context";
 import { UpdateProvider } from "@/contexts/update-context";
 import { EditorThemeProvider } from "@/contexts/editor-theme-context";
 import { EngineProvider, type EngineInfo } from "@/contexts/engine-context";
-import type { TableInfo, StoredProcedureInfo } from "@/types/db";
+import type { TableInfo, StoredProcedureInfo, TriggerInfo } from "@/types/db";
 
 export const dynamic = "force-dynamic";
 
 async function SidebarLoader({ sessionId }: { sessionId: string }) {
   let tables: TableInfo[] = [];
   let storedProcedures: StoredProcedureInfo[] = [];
+  let triggers: TriggerInfo[] = [];
 
   try {
     const { introspection } = getSessionDriver(sessionId);
-    const [tableRows, spRows] = await Promise.all([
+    const [tableRows, spRows, triggerRows] = await Promise.all([
       runIntrospection<{ schema: string; name: string; type: string }>(
         sessionId,
         introspection.listTables()
@@ -31,6 +32,8 @@ async function SidebarLoader({ sessionId }: { sessionId: string }) {
         sessionId,
         introspection.listStoredProcedures()
       ),
+      // Triggers are secondary; a failure here should not blank the rest of the sidebar.
+      runIntrospection<TriggerInfo>(sessionId, introspection.listTriggers()).catch(() => []),
     ]);
 
     tables = tableRows.map((row) => ({
@@ -45,11 +48,17 @@ async function SidebarLoader({ sessionId }: { sessionId: string }) {
       name: row.name,
       fullName: `${row.schema}.${row.name}`,
     }));
+
+    triggers = triggerRows.map((row) => ({
+      schema: row.schema,
+      tableName: row.tableName,
+      name: row.name,
+    }));
   } catch {
     // Render empty sidebar if DB queries fail
   }
 
-  return <Sidebar tables={tables} storedProcedures={storedProcedures} />;
+  return <Sidebar tables={tables} storedProcedures={storedProcedures} triggers={triggers} />;
 }
 
 export default async function DashboardLayout({

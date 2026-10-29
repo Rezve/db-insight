@@ -100,6 +100,45 @@ FROM pg_views
 WHERE schemaname = @schema AND viewname = @name
 `;
 
+const SQL_LIST_TRIGGERS = `
+SELECT
+    n.nspname AS "schema",
+    c.relname AS "tableName",
+    t.tgname  AS "name"
+FROM pg_trigger t
+INNER JOIN pg_class c     ON c.oid = t.tgrelid
+INNER JOIN pg_namespace n ON n.oid = c.relnamespace
+WHERE NOT t.tgisinternal
+  AND ${USER_SCHEMAS}
+ORDER BY n.nspname, c.relname, t.tgname
+`;
+
+// A Postgres trigger only names the function it calls, so show that function's
+// body after the CREATE TRIGGER statement. tgtype bits: 1 row-level, 2 before,
+// 4 insert, 8 delete, 16 update, 32 truncate, 64 instead of.
+const SQL_GET_TRIGGER_DETAILS = `
+SELECT
+    pg_get_triggerdef(t.oid, true) || E';\\n\\n' || pg_get_functiondef(t.tgfoid) AS "definition",
+    CASE
+        WHEN t.tgtype & 2  <> 0 THEN 'BEFORE'
+        WHEN t.tgtype & 64 <> 0 THEN 'INSTEAD OF'
+        ELSE 'AFTER'
+    END AS "timing",
+    concat_ws(', ',
+        CASE WHEN t.tgtype & 4  <> 0 THEN 'INSERT' END,
+        CASE WHEN t.tgtype & 16 <> 0 THEN 'UPDATE' END,
+        CASE WHEN t.tgtype & 8  <> 0 THEN 'DELETE' END,
+        CASE WHEN t.tgtype & 32 <> 0 THEN 'TRUNCATE' END
+    ) AS "events",
+    CASE WHEN t.tgtype & 1 <> 0 THEN 'ROW' ELSE 'STATEMENT' END AS "level",
+    (t.tgenabled = 'D') AS "isDisabled"
+FROM pg_trigger t
+INNER JOIN pg_class c     ON c.oid = t.tgrelid
+INNER JOIN pg_namespace n ON n.oid = c.relnamespace
+WHERE n.nspname = @schema AND c.relname = @tableName AND t.tgname = @name
+  AND NOT t.tgisinternal
+`;
+
 const SQL_SCHEMA_FOREIGN_KEYS = `
 SELECT
     src_ns.nspname  AS "sourceSchema",
@@ -431,6 +470,9 @@ export const postgresIntrospection: IntrospectionQueries = {
 
   spDefinition: (schema, name) => q(SQL_GET_SP_DEFINITION, { schema: id(schema), name: id(name) }),
   viewDefinition: (schema, name) => q(SQL_GET_VIEW_DEFINITION, { schema: id(schema), name: id(name) }),
+  listTriggers: () => q(SQL_LIST_TRIGGERS),
+  triggerDetails: (schema, tableName, name) =>
+    q(SQL_GET_TRIGGER_DETAILS, { ...table(schema, tableName), name: id(name) }),
 
   rowCountFast: (schema, tableName) => q(SQL_ROW_COUNT_FAST, table(schema, tableName)),
   rowCountExact: (schema, tableName) =>

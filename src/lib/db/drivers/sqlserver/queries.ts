@@ -76,6 +76,42 @@ INNER JOIN sys.schemas s ON o.schema_id = s.schema_id
 WHERE s.name = @schema AND o.name = @name AND o.type = 'V'
 `;
 
+// DML triggers only (parent_class = 1); database-level DDL triggers have no table.
+const SQL_LIST_TRIGGERS = `
+SELECT
+    s.name AS [schema],
+    o.name AS [tableName],
+    t.name AS [name]
+FROM sys.triggers t
+INNER JOIN sys.objects o ON t.parent_id = o.object_id
+INNER JOIN sys.schemas s ON o.schema_id = s.schema_id
+WHERE t.parent_class = 1 AND t.is_ms_shipped = 0
+ORDER BY s.name, o.name, t.name
+`;
+
+// SQL Server DML triggers always fire once per statement.
+const SQL_GET_TRIGGER_DETAILS = `
+SELECT
+    sm.definition AS [definition],
+    CASE WHEN t.is_instead_of_trigger = 1 THEN 'INSTEAD OF' ELSE 'AFTER' END AS [timing],
+    STUFF((
+        SELECT ', ' + te.type_desc
+        FROM sys.trigger_events te
+        WHERE te.object_id = t.object_id
+        ORDER BY te.type
+        FOR XML PATH('')
+    ), 1, 2, '') AS [events],
+    'STATEMENT' AS [level],
+    CAST(t.is_disabled AS BIT) AS [isDisabled],
+    t.create_date AS [created],
+    t.modify_date AS [modified]
+FROM sys.triggers t
+INNER JOIN sys.objects o ON t.parent_id = o.object_id
+INNER JOIN sys.schemas s ON o.schema_id = s.schema_id
+LEFT JOIN sys.sql_modules sm ON sm.object_id = t.object_id
+WHERE s.name = @schema AND o.name = @tableName AND t.name = @name AND t.parent_class = 1
+`;
+
 const SQL_SCHEMA_FOREIGN_KEYS = `
 SELECT
     src_s.name  AS [sourceSchema],
@@ -469,6 +505,9 @@ export const sqlServerIntrospection: IntrospectionQueries = {
 
   spDefinition: (schema, name) => q(SQL_GET_SP_DEFINITION, { schema: id(schema), name: id(name) }),
   viewDefinition: (schema, name) => q(SQL_GET_VIEW_DEFINITION, { schema: id(schema), name: id(name) }),
+  listTriggers: () => q(SQL_LIST_TRIGGERS),
+  triggerDetails: (schema, tableName, name) =>
+    q(SQL_GET_TRIGGER_DETAILS, { ...table(schema, tableName), name: id(name) }),
 
   rowCountFast: (schema, tableName) => q(SQL_ROW_COUNT_FAST, table(schema, tableName)),
   rowCountExact: (schema, tableName) =>

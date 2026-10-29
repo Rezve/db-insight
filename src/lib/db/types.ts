@@ -131,6 +131,9 @@ export interface IntrospectionQueries {
   schemaParameters(): PreparedQuery;
   spDefinition(schema: string, name: string): PreparedQuery;
   viewDefinition(schema: string, name: string): PreparedQuery;
+  /** DML triggers on tables and views, as `{ schema, tableName, name }` rows. */
+  listTriggers(): PreparedQuery;
+  triggerDetails(schema: string, table: string, name: string): PreparedQuery;
 
   rowCountFast(schema: string, table: string): PreparedQuery;
   rowCountExact(schema: string, table: string): PreparedQuery;

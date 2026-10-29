@@ -95,6 +95,37 @@ WHERE TABLE_SCHEMA = ${SCHEMA} AND TABLE_NAME = @name
 LIMIT 1
 `;
 
+const SQL_LIST_TRIGGERS = `
+SELECT
+    EVENT_OBJECT_SCHEMA AS \`schema\`,
+    EVENT_OBJECT_TABLE  AS \`tableName\`,
+    TRIGGER_NAME        AS \`name\`
+FROM information_schema.TRIGGERS
+WHERE EVENT_OBJECT_SCHEMA = DATABASE()
+ORDER BY EVENT_OBJECT_TABLE, TRIGGER_NAME
+`;
+
+// information_schema.TRIGGERS stores only the body, so rebuild the CREATE header.
+// MySQL triggers cannot be disabled and have no modification time.
+const SQL_GET_TRIGGER_DETAILS = `
+SELECT
+    CONCAT(
+        'CREATE TRIGGER \`', REPLACE(TRIGGER_NAME, '\`', '\`\`'), '\` ',
+        ACTION_TIMING, ' ', EVENT_MANIPULATION,
+        ' ON \`', REPLACE(EVENT_OBJECT_TABLE, '\`', '\`\`'), '\`\\n',
+        'FOR EACH ', ACTION_ORIENTATION, '\\n',
+        ACTION_STATEMENT
+    )                  AS \`definition\`,
+    ACTION_TIMING      AS \`timing\`,
+    EVENT_MANIPULATION AS \`events\`,
+    ACTION_ORIENTATION AS \`level\`,
+    0                  AS \`isDisabled\`,
+    CREATED            AS \`created\`
+FROM information_schema.TRIGGERS
+WHERE EVENT_OBJECT_SCHEMA = ${SCHEMA} AND EVENT_OBJECT_TABLE = @tableName AND TRIGGER_NAME = @name
+LIMIT 1
+`;
+
 const SQL_SCHEMA_FOREIGN_KEYS = `
 SELECT
     k.TABLE_SCHEMA            AS \`sourceSchema\`,
@@ -364,6 +395,9 @@ export const mysqlIntrospection: IntrospectionQueries = {
 
   spDefinition: (schema, name) => q(SQL_GET_SP_DEFINITION, { schema: id(schema), name: id(name) }),
   viewDefinition: (schema, name) => q(SQL_GET_VIEW_DEFINITION, { schema: id(schema), name: id(name) }),
+  listTriggers: () => q(SQL_LIST_TRIGGERS),
+  triggerDetails: (schema, tableName, name) =>
+    q(SQL_GET_TRIGGER_DETAILS, { ...table(schema, tableName), name: id(name) }),
 
   rowCountFast: (schema, tableName) => q(SQL_ROW_COUNT_FAST, table(schema, tableName)),
   rowCountExact: (schema, tableName) =>
