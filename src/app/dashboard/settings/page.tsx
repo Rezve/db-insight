@@ -38,6 +38,7 @@ export default function SettingsPage() {
     checking,
     lastChecked,
     checkNow,
+    setDialogOpen,
   } = useUpdateContext();
 
   return (
@@ -215,6 +216,12 @@ export default function SettingsPage() {
                   <span className="flex items-center gap-1.5 text-amber-600 dark:text-amber-400">
                     <ArrowUpCircle className="h-4 w-4" />
                     {commitsBehind} update{commitsBehind > 1 ? "s" : ""} available
+                    <button
+                      onClick={() => setDialogOpen(true)}
+                      className="ml-1 rounded-md px-2 py-1 text-sm font-medium bg-primary text-primary-foreground hover:bg-primary/90 transition-colors"
+                    >
+                      Install
+                    </button>
                   </span>
                 ) : (
                   <span className="flex items-center gap-1.5 text-green-600 dark:text-green-400">

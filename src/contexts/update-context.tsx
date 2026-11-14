@@ -19,6 +19,8 @@ interface UpdateContextValue {
   checking: boolean;
   lastChecked: Date | null;
   checkNow: () => Promise<void>;
+  dialogOpen: boolean;
+  setDialogOpen: (open: boolean) => void;
 }
 
 const UpdateContext = createContext<UpdateContextValue | null>(null);
@@ -29,6 +31,7 @@ export function UpdateProvider({ children }: { children: React.ReactNode }) {
   const [commitsBehind, setCommitsBehind] = useState(0);
   const [checking, setChecking] = useState(false);
   const [lastChecked, setLastChecked] = useState<Date | null>(null);
+  const [dialogOpen, setDialogOpen] = useState(false);
   const hasChecked = useRef(false);
 
   useEffect(() => {
@@ -78,6 +81,8 @@ export function UpdateProvider({ children }: { children: React.ReactNode }) {
         checking,
         lastChecked,
         checkNow,
+        dialogOpen,
+        setDialogOpen,
       }}
     >
       {children}

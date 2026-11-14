@@ -16,8 +16,12 @@ import { useUpdateContext } from "@/contexts/update-context";
 type Phase = "idle" | "updating" | "done" | "error";
 
 export default function UpdateChecker() {
-  const { updateAvailable, commitsBehind } = useUpdateContext();
-  const [open, setOpen] = useState(false);
+  const {
+    updateAvailable,
+    commitsBehind,
+    dialogOpen: open,
+    setDialogOpen: setOpen,
+  } = useUpdateContext();
   const [phase, setPhase] = useState<Phase>("idle");
   const [logs, setLogs] = useState<string[]>([]);
   const [errorMsg, setErrorMsg] = useState("");
