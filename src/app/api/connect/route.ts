@@ -47,7 +47,7 @@ export async function POST(req: NextRequest) {
 
     if (!parsed.success) {
       return NextResponse.json(
-        { success: false, error: parsed.error.errors.map((e) => e.message).join(", ") },
+        { success: false, error: parsed.error.issues.map((e) => e.message).join(", ") },
         { status: 400 }
       );
     }
