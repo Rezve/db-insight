@@ -6,6 +6,8 @@ import { Copy, Check } from "lucide-react";
 import type { editor } from "monaco-editor";
 import { useEditorThemeContext } from "@/contexts/editor-theme-context";
 import { ensureMonacoThemeLoaded } from "@/lib/editor-themes";
+import { useEngine } from "@/contexts/engine-context";
+import { MONGO_LANGUAGE_ID, registerMongoLanguage } from "@/lib/mongo-shell/monaco";
 
 const MonacoEditor = dynamic(() => import("@monaco-editor/react"), { ssr: false });
 
@@ -15,6 +17,9 @@ interface SpCodeViewerProps {
 
 export default function SpCodeViewer({ definition }: SpCodeViewerProps) {
   const { monacoThemeId } = useEditorThemeContext();
+  const { capabilities } = useEngine();
+  // View definitions on MongoDB are shell statements, not SQL.
+  const isMongo = capabilities.queryLanguage === "mongo-shell";
   const monacoRef = useRef<typeof import("monaco-editor") | null>(null);
   const [copied, setCopied] = useState(false);
 
@@ -67,7 +72,10 @@ export default function SpCodeViewer({ definition }: SpCodeViewerProps) {
       </button>
       <MonacoEditor
         height="100%"
-        language="sql"
+        language={isMongo ? MONGO_LANGUAGE_ID : "sql"}
+        beforeMount={(monacoInstance) => {
+          if (isMongo) registerMongoLanguage(monacoInstance);
+        }}
         value={definition}
         theme={monacoThemeId}
         onMount={handleEditorDidMount}

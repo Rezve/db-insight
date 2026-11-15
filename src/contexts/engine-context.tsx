@@ -1,7 +1,7 @@
 "use client";
 
 import { createContext, useContext } from "react";
-import type { DbEngine, DdlBuilders, DriverCapabilities } from "@/lib/db/types";
+import type { DbEngine, DdlBuilders, DriverCapabilities, SqlDialect } from "@/lib/db/types";
 import { getDdl, getQuoteId, getPreviewQuery, type PreviewQuery } from "@/lib/db/ddl-registry";
 
 interface EngineContextValue {
@@ -10,8 +10,8 @@ interface EngineContextValue {
   /** `dbo` / `public`; empty when the engine has no schema tier (MySQL). */
   defaultSchema: string;
   capabilities: DriverCapabilities;
-  /** Dialect name understood by `sql-formatter`. */
-  formatterDialect: "tsql" | "postgresql" | "mysql";
+  /** Dialect for `sql-formatter`; null when the query language is not SQL. */
+  formatterDialect: SqlDialect | null;
   ddl: DdlBuilders;
   quoteId: (name: string) => string;
   /** Row-limited preview of a table, in the engine's syntax. */
@@ -24,7 +24,7 @@ export interface EngineInfo {
   engine: DbEngine;
   engineLabel: string;
   defaultSchema: string;
-  formatterDialect: "tsql" | "postgresql" | "mysql";
+  formatterDialect: SqlDialect | null;
   capabilities: DriverCapabilities;
 }
 

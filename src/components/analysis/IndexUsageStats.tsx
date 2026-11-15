@@ -17,6 +17,7 @@ import {
 } from "@/components/ui/table";
 import { Badge } from "@/components/ui/badge";
 import type { IndexUsageStat } from "@/types/analysis";
+import { useEngine } from "@/contexts/engine-context";
 
 interface IndexUsageStatsProps {
   tableName: string;
@@ -60,6 +61,10 @@ export default function IndexUsageStats({ tableName }: IndexUsageStatsProps) {
   type SortDir = "asc" | "desc";
 
   const { enabled } = useSessionCacheContext();
+  const { capabilities, engineLabel } = useEngine();
+  // SQL engines break usage into seeks, scans, lookups and writes with
+  // last-used times. MongoDB reports one figure: operations that used the index.
+  const detailed = capabilities.queryLanguage === "sql";
   const { data, loading, error } = useCachedFetch<{ usageStats: IndexUsageStat[]; serverStartTime: string | null }>(
     `index-usage:${tableName}`,
     `/api/analysis/index-usage?table=${encodeURIComponent(tableName)}`,
@@ -125,8 +130,10 @@ export default function IndexUsageStats({ tableName }: IndexUsageStatsProps) {
   const maxScans = Math.max(...stats.map((s) => s.userScans), 1);
   const maxUpdates = Math.max(...stats.map((s) => s.userUpdates), 1);
 
+  // MongoDB's mandatory `_id_` index cannot be dropped, so it is never "unused".
+  const isRequired = (s: IndexUsageStat) => !detailed && s.indexName === "_id_";
   const unusedIndexes = stats.filter(
-    (s) => s.userSeeks + s.userScans + s.userLookups === 0
+    (s) => s.userSeeks + s.userScans + s.userLookups === 0 && !isRequired(s)
   );
   const unusedSizeGB = unusedIndexes.reduce((sum, s) => sum + (s.sizeGB ?? 0), 0);
 
@@ -136,7 +143,7 @@ export default function IndexUsageStats({ tableName }: IndexUsageStatsProps) {
         <CardTitle className="text-sm flex items-center gap-2">
           Index Usage Statistics
           <Badge variant="outline" className="text-[10px] font-normal">
-            Since last SQL Server restart
+            Since last {engineLabel} restart
             {serverStartTime && (
               <span className="ml-1 text-muted-foreground">· {formatUptime(serverStartTime)} ago</span>
             )}
@@ -162,12 +169,12 @@ export default function IndexUsageStats({ tableName }: IndexUsageStatsProps) {
           <TableHeader>
             <TableRow>
               <TableHead>Index</TableHead>
-              <SortableHead label="Seeks" k="seeks" />
-              <SortableHead label="Scans" k="scans" />
-              <SortableHead label="Lookups" k="lookups" />
-              <TableHead>Updates</TableHead>
+              {detailed && <SortableHead label="Seeks" k="seeks" />}
+              <SortableHead label={detailed ? "Scans" : "Operations"} k="scans" />
+              {detailed && <SortableHead label="Lookups" k="lookups" />}
+              {detailed && <TableHead>Updates</TableHead>}
               <TableHead>Size (GB)</TableHead>
-              <SortableHead label="Last Activity" k="lastActivity" />
+              {detailed && <SortableHead label="Last Activity" k="lastActivity" />}
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -177,7 +184,7 @@ export default function IndexUsageStats({ tableName }: IndexUsageStatsProps) {
                 .sort()
                 .pop();
               const totalReads = stat.userSeeks + stat.userScans + stat.userLookups;
-              const isUnused = totalReads === 0;
+              const isUnused = totalReads === 0 && !isRequired(stat);
 
               return (
                 <TableRow key={stat.indexId}>
@@ -191,18 +198,24 @@ export default function IndexUsageStats({ tableName }: IndexUsageStatsProps) {
                       )}
                     </div>
                   </TableCell>
-                  <TableCell>
-                    <UsageBar value={stat.userSeeks} max={maxSeeks} />
-                  </TableCell>
+                  {detailed && (
+                    <TableCell>
+                      <UsageBar value={stat.userSeeks} max={maxSeeks} />
+                    </TableCell>
+                  )}
                   <TableCell>
                     <UsageBar value={stat.userScans} max={maxScans} />
                   </TableCell>
-                  <TableCell className="text-xs tabular-nums">
-                    {stat.userLookups.toLocaleString()}
-                  </TableCell>
-                  <TableCell>
-                    <UsageBar value={stat.userUpdates} max={maxUpdates} />
-                  </TableCell>
+                  {detailed && (
+                    <TableCell className="text-xs tabular-nums">
+                      {stat.userLookups.toLocaleString()}
+                    </TableCell>
+                  )}
+                  {detailed && (
+                    <TableCell>
+                      <UsageBar value={stat.userUpdates} max={maxUpdates} />
+                    </TableCell>
+                  )}
                   <TableCell className="text-xs tabular-nums text-right">
                     {stat.sizeGB == null
                       ? "—"
@@ -210,9 +223,11 @@ export default function IndexUsageStats({ tableName }: IndexUsageStatsProps) {
                       ? "< 0.001"
                       : stat.sizeGB.toFixed(3)}
                   </TableCell>
-                  <TableCell className="text-xs text-muted-foreground">
-                    {formatDate(lastActivity ?? null)}
-                  </TableCell>
+                  {detailed && (
+                    <TableCell className="text-xs text-muted-foreground">
+                      {formatDate(lastActivity ?? null)}
+                    </TableCell>
+                  )}
                 </TableRow>
               );
             })}

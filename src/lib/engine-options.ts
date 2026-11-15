@@ -15,6 +15,16 @@ export interface EngineOption {
   supportsWindowsAuth: boolean;
   /** Whether the encrypt / trust-certificate options apply. */
   supportsTlsOptions: boolean;
+  /** A full connection URI can be pasted instead of, or alongside, the fields. */
+  supportsConnectionString?: boolean;
+  /** The server may accept connections with no username and password. */
+  credentialsOptional?: boolean;
+  /** A CA certificate (PEM) can be supplied for TLS verification. */
+  supportsCaCertificate?: boolean;
+  /** Initial state of the encrypt option when the engine is picked. */
+  defaultEncrypt?: boolean;
+  /** Caveat shown under the engine once selected. */
+  note?: string;
 }
 
 export const ENGINE_OPTIONS: EngineOption[] = [
@@ -47,6 +57,37 @@ export const ENGINE_OPTIONS: EngineOption[] = [
     systemDatabases: ["information_schema", "mysql", "performance_schema", "sys"],
     supportsWindowsAuth: false,
     supportsTlsOptions: true,
+  },
+  {
+    value: "mongodb",
+    label: "MongoDB",
+    description: "MongoDB Community and Enterprise, MongoDB Atlas, replica sets",
+    defaultPort: 27017,
+    serverPlaceholder: "localhost",
+    systemDatabases: ["admin", "local", "config"],
+    supportsWindowsAuth: false,
+    supportsTlsOptions: true,
+    supportsConnectionString: true,
+    credentialsOptional: true,
+    supportsCaCertificate: true,
+  },
+  {
+    value: "documentdb",
+    label: "Amazon DocumentDB",
+    description: "Amazon DocumentDB (with MongoDB compatibility)",
+    defaultPort: 27017,
+    serverPlaceholder: "my-cluster.cluster-xxxx.us-east-1.docdb.amazonaws.com",
+    systemDatabases: ["admin", "local", "config"],
+    supportsWindowsAuth: false,
+    supportsTlsOptions: true,
+    supportsConnectionString: true,
+    credentialsOptional: true,
+    supportsCaCertificate: true,
+    defaultEncrypt: true,
+    note:
+      "DocumentDB support follows AWS's documented differences from MongoDB and has not been " +
+      "tested against a live cluster. Clusters are reachable only from inside their VPC; " +
+      "paste the Amazon RDS CA bundle below to verify TLS.",
   },
 ];
 

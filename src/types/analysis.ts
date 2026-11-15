@@ -74,6 +74,11 @@ export interface TableColumnDetail {
   fkSchema: string | null;
   fkTable: string | null;
   fkColumn: string | null;
+  /**
+   * Percentage (0-100) of sampled rows that contain this field. Only set by
+   * engines whose schema is inferred from a sample (MongoDB).
+   */
+  frequency?: number | null;
 }
 
 export interface ExtendedColumnDetail {

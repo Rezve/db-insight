@@ -6,6 +6,7 @@ import { Check, Copy, Plug, RefreshCw, ShieldCheck, Trash2 } from "lucide-react"
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { decideMcp, useMcp } from "@/hooks/use-mcp";
+import { useEngine } from "@/contexts/engine-context";
 
 interface AuditEntry {
   id: number;
@@ -66,6 +67,7 @@ function Switch({ checked, onChange, label }: { checked: boolean; onChange: (v: 
 
 export default function McpPage() {
   const { status, refresh, update } = useMcp();
+  const { capabilities, engineLabel } = useEngine();
   const [log, setLog] = useState<AuditEntry[]>([]);
   const [copied, setCopied] = useState<string | null>(null);
 
@@ -260,9 +262,14 @@ export default function McpPage() {
             </div>
 
             <p className="text-muted-foreground">
-              Only single SELECT queries are accepted; writes and DDL are rejected. SQL Server has no engine-level
-              read-only mode, so also connect with a read-only login. Your on/off and approval
-              choice is remembered for this database and applied again the next time you connect.
+              {capabilities.queryLanguage === "mongo-shell"
+                ? `Only single read queries are accepted (find, aggregate, count, distinct); writes, $out, $merge and ` +
+                  `server-side JavaScript are rejected. ${engineLabel} has no engine-level read-only mode, so also ` +
+                  `connect with a read-only user. `
+                : `Only single SELECT queries are accepted; writes and DDL are rejected. SQL Server has no engine-level ` +
+                  `read-only mode, so also connect with a read-only login. `}
+              Your on/off and approval choice is remembered for this database and applied again the next time you
+              connect.
             </p>
           </section>
 

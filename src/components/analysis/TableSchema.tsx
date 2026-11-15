@@ -18,14 +18,25 @@ import { Check, Copy, TableIcon, Code2 } from "lucide-react";
 import type { TableColumnDetail, IndexInfo, ExtendedColumnDetail } from "@/types/analysis";
 import { highlightDDL } from "@/lib/highlight-ddl";
 import { useEngine } from "@/contexts/engine-context";
+import { splitTableRef } from "@/lib/table-ref";
 
 interface TableSchemaProps {
   tableName: string;
 }
 
+/** Whole percentages, except just below 100 where rounding up would mislead. */
+function formatFrequency(pct: number): string {
+  if (pct >= 100) return "100";
+  if (pct > 99) return pct.toFixed(1);
+  if (pct < 1 && pct > 0) return "<1";
+  return String(Math.round(pct));
+}
+
 
 export default function TableSchema({ tableName }: TableSchemaProps) {
-  const { ddl, defaultSchema } = useEngine();
+  const { ddl, defaultSchema, capabilities } = useEngine();
+  const [sampleSize, setSampleSize] = useState<number | null>(null);
+  const inferred = capabilities.inferredSchema;
   const { enabled, cache, refreshCount } = useSessionCacheContext();
   const [columns, setColumns] = useState<TableColumnDetail[]>([]);
   const [indexes, setIndexes] = useState<IndexInfo[]>([]);
@@ -35,9 +46,7 @@ export default function TableSchema({ tableName }: TableSchemaProps) {
   const [view, setView] = useState<"table" | "sql">("table");
   const [copied, setCopied] = useState(false);
 
-  const [schemaName, tableOnly] = tableName.includes(".")
-    ? tableName.split(".", 2)
-    : [defaultSchema, tableName];
+  const [schemaName, tableOnly] = splitTableRef(tableName, defaultSchema);
 
   const colKey = `columns:${tableName}`;
   const idxKey = `indexes:${tableName}`;
@@ -48,11 +57,14 @@ export default function TableSchema({ tableName }: TableSchemaProps) {
     setError(null);
 
     if (enabled) {
-      const cachedCols = cache.current.get(colKey) as { columns: TableColumnDetail[] } | undefined;
+      const cachedCols = cache.current.get(colKey) as
+        | { columns: TableColumnDetail[]; sampleSize?: number }
+        | undefined;
       const cachedIdx = cache.current.get(idxKey) as { indexes: IndexInfo[] } | undefined;
       const cachedExt = cache.current.get(extKey) as { columnDetails: ExtendedColumnDetail[] } | undefined;
       if (cachedCols !== undefined && cachedIdx !== undefined && cachedExt !== undefined) {
         setColumns(cachedCols.columns ?? []);
+        setSampleSize(cachedCols.sampleSize ?? null);
         setIndexes(cachedIdx.indexes ?? []);
         setExtended(new Map((cachedExt.columnDetails ?? []).map((e) => [e.columnName, e])));
         setLoading(false);
@@ -70,6 +82,7 @@ export default function TableSchema({ tableName }: TableSchemaProps) {
         else {
           if (enabled) cache.current.set(colKey, colData);
           setColumns(colData.columns ?? []);
+          setSampleSize(colData.sampleSize ?? null);
         }
         if (!idxData.error) {
           if (enabled) cache.current.set(idxKey, idxData);
@@ -108,7 +121,16 @@ export default function TableSchema({ tableName }: TableSchemaProps) {
     <Card className="gap-0 py-0">
       <CardHeader className="py-2 px-3">
         <div className="flex items-center justify-between">
-          <CardTitle className="text-sm">Columns ({columns.length})</CardTitle>
+          <CardTitle className="text-sm">
+            {inferred ? "Fields" : "Columns"} ({columns.length})
+            {inferred && (
+              <span className="ml-2 font-normal text-muted-foreground">
+                inferred from {sampleSize != null ? sampleSize.toLocaleString() : "a sample of"}{" "}
+                sampled documents — other documents may have different fields
+              </span>
+            )}
+          </CardTitle>
+          {capabilities.ddlPreview && (
           <div className="flex items-center gap-1">
             <Button
               variant={view === "table" ? "secondary" : "ghost"}
@@ -129,6 +151,7 @@ export default function TableSchema({ tableName }: TableSchemaProps) {
               SQL
             </Button>
           </div>
+          )}
         </div>
       </CardHeader>
       {view === "table" ? (
@@ -137,12 +160,12 @@ export default function TableSchema({ tableName }: TableSchemaProps) {
             <TableHeader>
               <TableRow>
                 <TableHead className="w-8 text-center">#</TableHead>
-                <TableHead>Column</TableHead>
-                <TableHead>Type</TableHead>
-                <TableHead>Nullable</TableHead>
-                <TableHead>Default</TableHead>
+                <TableHead>{inferred ? "Field" : "Column"}</TableHead>
+                <TableHead>{inferred ? "Types seen" : "Type"}</TableHead>
+                <TableHead>{inferred ? "Present in" : "Nullable"}</TableHead>
+                {!inferred && <TableHead>Default</TableHead>}
                 <TableHead>Properties</TableHead>
-                <TableHead>References</TableHead>
+                {capabilities.foreignKeys && <TableHead>References</TableHead>}
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -160,12 +183,17 @@ export default function TableSchema({ tableName }: TableSchemaProps) {
                       {ddl.formatDataType(col)}
                     </TableCell>
                     <TableCell className="text-xs">
-                      {col.isNullable ? (
+                      {inferred ? (
+                        <span className="tabular-nums text-muted-foreground">
+                          {col.frequency != null ? `${formatFrequency(col.frequency)}%` : "—"}
+                        </span>
+                      ) : col.isNullable ? (
                         <span className="text-muted-foreground">NULL</span>
                       ) : (
                         <span className="font-medium">NOT NULL</span>
                       )}
                     </TableCell>
+                    {!inferred && (
                     <TableCell className="font-mono text-xs text-muted-foreground max-w-[160px] truncate">
                       {ext?.isComputed ? (
                         <span title={ext.computedDefinition ?? undefined}>
@@ -176,6 +204,7 @@ export default function TableSchema({ tableName }: TableSchemaProps) {
                         col.columnDefault ?? <span className="text-muted-foreground/50">—</span>
                       )}
                     </TableCell>
+                    )}
                     <TableCell>
                       <div className="flex gap-1 flex-wrap">
                         {col.isPrimaryKey && (
@@ -192,6 +221,7 @@ export default function TableSchema({ tableName }: TableSchemaProps) {
                         )}
                       </div>
                     </TableCell>
+                    {capabilities.foreignKeys && (
                     <TableCell className="font-mono text-xs text-muted-foreground">
                       {col.fkTable ? (
                         <span>
@@ -202,6 +232,7 @@ export default function TableSchema({ tableName }: TableSchemaProps) {
                         <span className="text-muted-foreground/50">—</span>
                       )}
                     </TableCell>
+                    )}
                   </TableRow>
                 );
               })}

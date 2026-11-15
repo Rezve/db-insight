@@ -30,7 +30,7 @@ export default function EditIndexModal({
   index,
   onSuccess,
 }: EditIndexModalProps) {
-  const { ddl } = useEngine();
+  const { ddl, capabilities } = useEngine();
   const [previewSql, setPreviewSql] = useState("");
   const [previewSqlOnline, setPreviewSqlOnline] = useState<string | undefined>(undefined);
   const [previewOpen, setPreviewOpen] = useState(false);
@@ -104,6 +104,8 @@ export default function EditIndexModal({
             <div className="border-t pt-3 space-y-2">
               <p className="text-xs font-medium text-muted-foreground">Actions</p>
               <div className="flex flex-wrap gap-2">
+                {capabilities.indexMaintenance && (
+                <>
                 <Button
                   size="sm"
                   variant="outline"
@@ -140,6 +142,8 @@ export default function EditIndexModal({
                 >
                   Rebuild
                 </Button>
+                </>
+                )}
                 <Button
                   size="sm"
                   variant="destructive"
@@ -154,7 +158,9 @@ export default function EditIndexModal({
               </div>
               {index.isPrimaryKey && (
                 <p className="text-[10px] text-muted-foreground">
-                  Primary key indexes cannot be dropped here — use the Keys section.
+                  {capabilities.columnDdl
+                    ? "Primary key indexes cannot be dropped here — use the Keys section."
+                    : "This index is required and cannot be dropped."}
                 </p>
               )}
             </div>

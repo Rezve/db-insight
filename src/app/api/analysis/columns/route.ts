@@ -1,3 +1,4 @@
+import { splitTableRef } from "@/lib/table-ref";
 import { NextRequest, NextResponse } from "next/server";
 import { getSession } from "@/lib/session";
 import { getSessionDriver, runIntrospection } from "@/lib/db";
@@ -19,7 +20,7 @@ export async function GET(req: NextRequest) {
       );
     }
 
-    const [schema, tableName] = table.split(".", 2);
+    const [schema, tableName] = splitTableRef(table);
 
     const driver = getSessionDriver(session.sessionId);
 
@@ -37,6 +38,8 @@ export async function GET(req: NextRequest) {
       fkSchema: string | null;
       fkTable: string | null;
       fkColumn: string | null;
+      frequency?: number | null;
+      sampleSize?: number | null;
     }>(session.sessionId, driver.introspection.tableColumns(schema, tableName));
 
     const columns: TableColumnDetail[] = rows.map((r) => ({
@@ -53,9 +56,17 @@ export async function GET(req: NextRequest) {
       fkSchema: r.fkSchema ?? null,
       fkTable: r.fkTable ?? null,
       fkColumn: r.fkColumn ?? null,
+      ...(r.frequency != null ? { frequency: Number(r.frequency) } : {}),
     }));
 
-    return NextResponse.json({ tableName: table, columns });
+    // Engines that infer columns from a sample report how many rows they read.
+    const sampleSize = rows[0]?.sampleSize;
+
+    return NextResponse.json({
+      tableName: table,
+      columns,
+      ...(sampleSize != null ? { sampleSize: Number(sampleSize) } : {}),
+    });
   } catch (err) {
     const message = err instanceof Error ? err.message : "Unexpected error";
     return NextResponse.json({ error: message }, { status: 500 });

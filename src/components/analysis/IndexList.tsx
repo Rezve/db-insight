@@ -16,6 +16,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import type { IndexInfo } from "@/types/analysis";
+import { useEngine } from "@/contexts/engine-context";
 
 interface IndexListProps {
   tableName: string;
@@ -23,6 +24,7 @@ interface IndexListProps {
 
 export default function IndexList({ tableName }: IndexListProps) {
   const { enabled } = useSessionCacheContext();
+  const { capabilities } = useEngine();
   const { data, loading, error } = useCachedFetch<{ indexes: IndexInfo[] }>(
     `indexes:${tableName}`,
     `/api/analysis/indexes?table=${encodeURIComponent(tableName)}`,
@@ -90,7 +92,7 @@ export default function IndexList({ tableName }: IndexListProps) {
               <SortableHead label="Name" k="name" />
               <SortableHead label="Type" k="type" />
               <TableHead>Key Columns</TableHead>
-              <TableHead>Included Columns</TableHead>
+              {capabilities.includeColumns && <TableHead>Included Columns</TableHead>}
               <SortableHead label="Size (GB)" k="size" />
               <SortableHead label="Properties" k="properties" />
             </TableRow>
@@ -118,9 +120,11 @@ export default function IndexList({ tableName }: IndexListProps) {
                   <TableCell className="font-mono text-xs max-w-[200px] whitespace-normal break-words">
                     {keyColumns.join(", ") || "—"}
                   </TableCell>
-                  <TableCell className="font-mono text-xs text-muted-foreground max-w-[200px] whitespace-normal break-words">
-                    {includedColumns.join(", ") || "—"}
-                  </TableCell>
+                  {capabilities.includeColumns && (
+                    <TableCell className="font-mono text-xs text-muted-foreground max-w-[200px] whitespace-normal break-words">
+                      {includedColumns.join(", ") || "—"}
+                    </TableCell>
+                  )}
                   <TableCell className="text-xs tabular-nums text-right">
                     {idx.sizeGB != null
                       ? idx.sizeGB < 0.001
@@ -137,7 +141,10 @@ export default function IndexList({ tableName }: IndexListProps) {
                         <Badge variant="secondary" className="text-[10px]">Unique</Badge>
                       )}
                       {idx.isDisabled && (
-                        <Badge variant="destructive" className="text-[10px]">Disabled</Badge>
+                        <Badge variant="destructive" className="text-[10px]">
+                          {/* MongoDB hides an index from the planner rather than disabling it. */}
+                          {capabilities.queryLanguage === "sql" ? "Disabled" : "Hidden"}
+                        </Badge>
                       )}
                       {idx.filterDefinition && (
                         <Badge variant="outline" className="text-[10px]" title={idx.filterDefinition}>

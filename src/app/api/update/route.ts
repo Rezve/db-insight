@@ -49,13 +49,42 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "table and updates are required" }, { status: 400 });
     }
 
+    const driver = getSessionDriver(session.sessionId);
+    const pool = await getOrCreatePool(session.sessionId);
+
+    if (!driver.capabilities.inlineEdit) {
+      return NextResponse.json(
+        { error: `${driver.label} does not support editing results in place` },
+        { status: 400 }
+      );
+    }
+
+    // Engines with no UPDATE statement apply the edits through their own API.
+    // Their rows are addressed by an opaque key rather than a WHERE clause.
+    if (driver.applyGridEdits) {
+      const edits = (updates as unknown as { key?: unknown; set?: unknown }[]).map((u) => ({
+        key: typeof u.key === "string" ? u.key : "",
+        set: (u.set && typeof u.set === "object" ? u.set : {}) as Record<string, string | null>,
+      }));
+      if (edits.some((e) => !e.key)) {
+        return NextResponse.json({ error: "Each update needs a row key" }, { status: 400 });
+      }
+      try {
+        const affected = await driver.applyGridEdits(pool, { table, updates: edits });
+        return NextResponse.json({ rowsAffected: [affected] });
+      } catch (err) {
+        // Almost always a value that does not fit the field's type: the
+        // caller's mistake, not a server fault.
+        const message = err instanceof Error ? err.message : "Update failed";
+        return NextResponse.json({ error: message }, { status: 400 });
+      }
+    }
+
     const parsed = parseTable(table);
     if (!parsed) {
       return NextResponse.json({ error: "Invalid table name" }, { status: 400 });
     }
 
-    const driver = getSessionDriver(session.sessionId);
-    const pool = await getOrCreatePool(session.sessionId);
     const { quoteId } = driver;
 
     const target = parsed.schema

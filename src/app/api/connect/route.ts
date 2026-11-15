@@ -10,7 +10,13 @@ import {
   authModeSchema,
   isAuthModeSupported,
   toConnectInput,
+  CONNECTION_STRING_INVALID,
+  hasRequiredCredentials,
+  hasServer,
+  isConnectionStringValid,
+  resolveServer,
 } from "@/lib/connection-schema";
+import { mcpScopeKey } from "@/lib/scope-key";
 import {
   getConnection,
   decryptPassword,
@@ -23,22 +29,25 @@ const connectSchema = z.object({
   connectionId: z.string().uuid().optional(),
   engine: engineSchema.optional(),
   authMode: authModeSchema.optional(),
-  server: z.string().min(1, "Server is required").optional(),
+  server: z.string().trim().optional(),
   port: z.coerce.number().int().min(1).max(65535).optional(),
   database: z.string().min(1, "Database name is required").optional(),
   username: z.string().optional(),
   password: z.string().optional(),
   encrypt: z.boolean().default(false).optional(),
   trustServerCertificate: z.boolean().default(true).optional(),
+  connectionString: z.string().trim().max(4096).optional(),
+  tlsCA: z.string().max(500_000).optional(),
 }).refine(
   (d) => {
     if (d.connectionId) return true;
-    if (!d.server || !d.database) return false;
-    if (d.authMode === "sql") return !!d.username && !!d.password;
-    return true;
+    if (!hasServer(d) || !d.database) return false;
+    return hasRequiredCredentials(d);
   },
   { message: "Either connectionId or full connection details required" }
-);
+).refine((d) => !!d.connectionId || isConnectionStringValid(d), {
+  message: CONNECTION_STRING_INVALID,
+});
 
 export async function POST(req: NextRequest) {
   try {
@@ -82,10 +91,16 @@ export async function POST(req: NextRequest) {
         password: decryptedPassword,
         encrypt: saved.encrypt === 1,
         trustServerCertificate: saved.trust_cert === 1,
+        // Stored encrypted: a connection string can embed a password.
+        connectionString: saved.uri_enc ? decryptPassword(saved.uri_enc) : undefined,
+        tlsCA: saved.tls_ca ?? undefined,
       };
     }
 
-    if (!connectData.server || !connectData.authMode || !connectData.engine) {
+    // The server field, or the host list of the connection string.
+    const server = resolveServer(connectData);
+
+    if (!server || !connectData.authMode || !connectData.engine) {
       return NextResponse.json(
         { success: false, error: "Invalid connection data" },
         { status: 400 }
@@ -103,17 +118,18 @@ export async function POST(req: NextRequest) {
     }
 
     const database = connectData.database || "";
-    const server = connectData.server;
     const config = driver.buildConfig(
       toConnectInput({
         engine,
         authMode: connectData.authMode,
-        server: connectData.server,
+        server,
         port: connectData.port,
         username: connectData.username,
         password: connectData.password,
         encrypt: connectData.encrypt,
         trustServerCertificate: connectData.trustServerCertificate,
+        connectionString: connectData.connectionString,
+        tlsCA: connectData.tlsCA,
       }),
       database
     );
@@ -139,16 +155,17 @@ export async function POST(req: NextRequest) {
     await session.save();
 
     // Restore MCP if it was left on the last time this database was used.
-    const mcpPrefs = getMcpPrefs(server, database);
+    const mcpServer = mcpScopeKey(engine, server);
+    const mcpPrefs = getMcpPrefs(mcpServer, database);
     if (mcpPrefs?.enabled) {
-      enableMcp(sessionId, { serverName: server, databaseName: database, requireApproval: mcpPrefs.requireApproval });
+      enableMcp(sessionId, { serverName: mcpServer, databaseName: database, requireApproval: mcpPrefs.requireApproval });
     }
 
     // Check if we should prompt to save this connection
     // Don't prompt if using a saved connection OR if this exact connection already exists in the DB
     const existingConnection = findConnectionByCredentials(
       engine,
-      connectData.server,
+      server,
       connectData.port,
       connectData.username,
       connectData.database

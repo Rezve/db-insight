@@ -114,6 +114,17 @@ function getDb(): Database.Database {
       // Column might already exist, ignore
     }
   }
+  // MongoDB connections may be saved as a connection string (encrypted, since
+  // it can embed a password) and may carry a CA certificate for TLS.
+  for (const column of ["uri_enc", "tls_ca"]) {
+    if (!connCols.includes(column)) {
+      try {
+        db.exec(`ALTER TABLE connections ADD COLUMN ${column} TEXT`);
+      } catch (err) {
+        // Column might already exist, ignore
+      }
+    }
+  }
 
   global.__editorDb = db;
   return db;
@@ -201,17 +212,27 @@ export interface SavedConnection {
   trust_cert: number;
   ask_to_save: number;
   created_at: string;
+  /** Encrypted MongoDB connection string, when the connection was saved as one. */
+  uri_enc?: string | null;
+  /** CA certificate (PEM) to trust. Public material, stored as-is. */
+  tls_ca?: string | null;
 }
 
-/** Listing is for the browser, so the encrypted password is deliberately omitted. */
-export type SavedConnectionSummary = Omit<SavedConnection, "password_enc">;
+/**
+ * Listing is for the browser, so the encrypted password and connection string
+ * are deliberately omitted; `has_uri` only says that a string is stored.
+ */
+export type SavedConnectionSummary = Omit<SavedConnection, "password_enc" | "uri_enc" | "tls_ca"> & {
+  has_uri: number;
+};
 
 export function listConnections(): SavedConnectionSummary[] {
   const db = getDb();
   return db
     .prepare(
       `SELECT id, name, tag, color, engine, server, port, auth_mode, username,
-              database_name, encrypt, trust_cert, ask_to_save, created_at
+              database_name, encrypt, trust_cert, ask_to_save, created_at,
+              (uri_enc IS NOT NULL) AS has_uri
        FROM connections ORDER BY created_at DESC`
     )
     .all() as SavedConnectionSummary[];
@@ -227,8 +248,8 @@ export function getConnection(id: string): SavedConnection | undefined {
 export function saveConnection(conn: SavedConnection): void {
   const db = getDb();
   db.prepare(
-    `INSERT INTO connections (id, name, tag, color, engine, server, port, auth_mode, username, password_enc, database_name, encrypt, trust_cert, ask_to_save, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    `INSERT INTO connections (id, name, tag, color, engine, server, port, auth_mode, username, password_enc, database_name, encrypt, trust_cert, ask_to_save, created_at, uri_enc, tls_ca)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   ).run(
     conn.id,
     conn.name,
@@ -244,7 +265,9 @@ export function saveConnection(conn: SavedConnection): void {
     conn.encrypt,
     conn.trust_cert,
     conn.ask_to_save,
-    conn.created_at
+    conn.created_at,
+    conn.uri_enc || null,
+    conn.tls_ca || null
   );
 }
 

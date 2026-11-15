@@ -3,6 +3,7 @@ import { getSession } from "@/lib/session";
 import { disableMcp, enableMcp, getMcpState, setAllowedForSession, setRequireApproval } from "@/lib/mcp/state";
 import { approveAll, denyAll, listPending } from "@/lib/mcp/approvals";
 import { getMcpPrefs, setMcpPrefs } from "@/lib/editor-db";
+import { mcpScopeKey } from "@/lib/scope-key";
 
 export const dynamic = "force-dynamic";
 
@@ -19,7 +20,7 @@ export async function GET(req: NextRequest) {
   // State created before tokens were persisted (e.g. kept across a dev hot reload) has no token; adopt one.
   if (state && !state.token) {
     enableMcp(session.sessionId, {
-      serverName: session.serverName ?? "",
+      serverName: mcpScopeKey(session.engine, session.serverName ?? ""),
       databaseName: session.databaseName ?? "",
     });
     state = getMcpState(session.sessionId);
@@ -51,7 +52,7 @@ export async function POST(req: NextRequest) {
     // The token is persistent; it only changes when the user asks to refresh it.
     enableMcp(sid, {
       rotate: body.refreshToken === true,
-      serverName: session.serverName ?? "",
+      serverName: mcpScopeKey(session.engine, session.serverName ?? ""),
       databaseName: session.databaseName ?? "",
       requireApproval: body.requireApproval,
     });
@@ -69,7 +70,7 @@ export async function POST(req: NextRequest) {
   // Remember on/off and the approval mode so the next connect to this database restores them.
   // "Allow for this session" is deliberately not remembered.
   if (typeof body.enabled === "boolean" || typeof body.requireApproval === "boolean") {
-    const serverName = session.serverName ?? "";
+    const serverName = mcpScopeKey(session.engine, session.serverName ?? "");
     const databaseName = session.databaseName ?? "";
     setMcpPrefs(serverName, databaseName, {
       enabled: Boolean(state),

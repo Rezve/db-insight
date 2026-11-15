@@ -2,6 +2,7 @@ import type { DbDriver, DbEngine } from "./types";
 import { sqlServerDriver } from "./drivers/sqlserver";
 import { postgresDriver } from "./drivers/postgres";
 import { mysqlDriver } from "./drivers/mysql";
+import { documentDbDriver, mongoDriver } from "./drivers/mongodb";
 
 /**
  * Driver modules are imported eagerly, but each one loads its own client
@@ -12,6 +13,8 @@ const DRIVERS: Record<DbEngine, DbDriver> = {
   sqlserver: sqlServerDriver,
   postgres: postgresDriver,
   mysql: mysqlDriver,
+  mongodb: mongoDriver,
+  documentdb: documentDbDriver,
 };
 
 export function getDriver(engine: DbEngine): DbDriver {

@@ -26,6 +26,7 @@ import TableDataTab from "@/components/analysis/TableDataTab";
 import TableModifier from "@/components/analysis/TableModifier";
 import type { SampleSize } from "@/types/analysis";
 import { useEngine } from "@/contexts/engine-context";
+import { splitTableRef } from "@/lib/table-ref";
 
 const FULL_SCAN_WARN_THRESHOLD = 500_000;
 
@@ -65,9 +66,11 @@ export default function TableAnalysisPage({ params }: PageProps) {
     setPendingSampleSize(null);
   }
 
-  const [schema, name] = tableName.includes(".")
-    ? tableName.split(".", 2)
-    : [defaultSchema, tableName];
+  const [schema, name] = splitTableRef(tableName, defaultSchema);
+
+  // The modify tab only exists when the engine has something to modify.
+  const showModify =
+    capabilities.columnDdl || capabilities.indexManagement || capabilities.foreignKeys;
 
   return (
     <div className="p-6 space-y-4">
@@ -82,7 +85,8 @@ export default function TableAnalysisPage({ params }: PageProps) {
         </Link>
         <h1 className="text-2xl font-bold tracking-tight font-mono">{name}</h1>
         <p className="text-sm text-muted-foreground">
-          Schema: <span className="font-mono">{schema}</span>
+          {capabilities.schemas ? "Schema" : "Database"}:{" "}
+          <span className="font-mono">{schema}</span>
         </p>
       </div>
 
@@ -93,12 +97,18 @@ export default function TableAnalysisPage({ params }: PageProps) {
             <TabsTrigger value="overview">Overview</TabsTrigger>
             <TabsTrigger value="schema">Schema</TabsTrigger>
             <TabsTrigger value="data">Data</TabsTrigger>
-            <TabsTrigger value="distribution">Distribution</TabsTrigger>
+            {capabilities.columnDistribution && (
+              <TabsTrigger value="distribution">Distribution</TabsTrigger>
+            )}
             <TabsTrigger value="indexes">Indexes</TabsTrigger>
             {capabilities.missingIndexAdvisor && (
               <TabsTrigger value="missing">Missing Indexes</TabsTrigger>
             )}
-            <TabsTrigger value="modify">Alter Table</TabsTrigger>
+            {showModify && (
+              <TabsTrigger value="modify">
+                {capabilities.columnDdl ? "Alter Table" : "Manage Indexes"}
+              </TabsTrigger>
+            )}
           </TabsList>
           {activeTab === "distribution" && (
             <SampleSizeSelector value={sampleSize} onChange={handleSampleSizeChange} />
@@ -140,9 +150,11 @@ export default function TableAnalysisPage({ params }: PageProps) {
           <TableDataTab tableName={tableName} />
         </TabsContent>
 
-        <TabsContent value="distribution">
-          <ColumnDistribution tableName={tableName} sampleSize={sampleSize} />
-        </TabsContent>
+        {capabilities.columnDistribution && (
+          <TabsContent value="distribution">
+            <ColumnDistribution tableName={tableName} sampleSize={sampleSize} />
+          </TabsContent>
+        )}
 
         <TabsContent value="indexes" className="space-y-4">
           <IndexList tableName={tableName} />
@@ -155,9 +167,11 @@ export default function TableAnalysisPage({ params }: PageProps) {
           </TabsContent>
         )}
 
-        <TabsContent value="modify">
-          <TableModifier tableName={tableName} />
-        </TabsContent>
+        {showModify && (
+          <TabsContent value="modify">
+            <TableModifier tableName={tableName} />
+          </TabsContent>
+        )}
       </Tabs>
 
       {/* Full scan warning dialog */}

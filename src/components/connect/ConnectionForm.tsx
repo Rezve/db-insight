@@ -12,6 +12,7 @@ import { Loader2, Database, ChevronRight, ChevronDown, ChevronUp, ArrowLeft, Che
 import { cn } from "@/lib/utils";
 import type { AuthMode, DbEngine } from "@/lib/db/types";
 import { ENGINE_OPTIONS, engineDefaults } from "@/lib/engine-options";
+import { firstHost, parseMongoUri } from "@/lib/mongo-uri";
 import { SaveConnectionPromptModal } from "./SaveConnectionPromptModal";
 import { SavedConnectionsList } from "./SavedConnectionsList";
 
@@ -27,6 +28,8 @@ interface Credentials {
   database: string;   // optional; connect here instead of the bootstrap database
   encrypt: boolean;
   trustServerCertificate: boolean;
+  connectionString: string;   // MongoDB engines only; supplies hosts and options
+  tlsCA: string;              // PEM text of a CA certificate to trust
 }
 
 export default function ConnectionForm() {
@@ -52,6 +55,8 @@ export default function ConnectionForm() {
     database: "",
     encrypt: false,
     trustServerCertificate: false,
+    connectionString: "",
+    tlsCA: "",
   });
 
 
@@ -64,11 +69,39 @@ export default function ConnectionForm() {
    * only SQL Server supports Windows authentication.
    */
   function selectEngine(engine: DbEngine) {
+    const next = engineDefaults(engine);
     setCreds((prev) => ({
       ...prev,
       engine,
-      authMode: engineDefaults(engine).supportsWindowsAuth ? prev.authMode : "sql",
+      authMode: next.supportsWindowsAuth ? prev.authMode : "sql",
+      // Engines that expect TLS start with it on; the user can still untick it.
+      encrypt: next.defaultEncrypt ?? prev.encrypt,
+      // Fields the new engine has no use for must not be sent along with it.
+      connectionString: next.supportsConnectionString ? prev.connectionString : "",
+      tlsCA: next.supportsCaCertificate ? prev.tlsCA : "",
     }));
+  }
+
+  /**
+   * A pasted connection string fills in the fields it implies, so the summary
+   * and the saved connection show a real host. The password stays inside the
+   * string; typing one in the password field overrides it.
+   */
+  function handleConnectionStringChange(e: React.ChangeEvent<HTMLInputElement>) {
+    const value = e.target.value;
+    const parsed = parseMongoUri(value);
+    setCreds((prev) => {
+      if (!parsed) return { ...prev, connectionString: value };
+      const single = !parsed.hosts.includes(",") ? firstHost(parsed.hosts) : null;
+      return {
+        ...prev,
+        connectionString: value,
+        server: single ? single.host : parsed.hosts,
+        port: single?.port ? String(single.port) : "",
+        username: parsed.username ?? prev.username,
+        database: parsed.database ?? prev.database,
+      };
+    });
   }
 
   function handleInputChange(field: keyof Credentials) {
@@ -88,6 +121,8 @@ export default function ConnectionForm() {
       password: creds.authMode === "sql" ? creds.password : undefined,
       encrypt: creds.encrypt,
       trustServerCertificate: creds.trustServerCertificate,
+      connectionString: creds.connectionString.trim() || undefined,
+      tlsCA: creds.tlsCA.trim() ? creds.tlsCA : undefined,
     };
   }
 
@@ -173,6 +208,8 @@ export default function ConnectionForm() {
         database_name: data.database_name,
         encrypt: creds.encrypt,
         trust_cert: creds.trustServerCertificate,
+        connection_string: creds.connectionString.trim() || undefined,
+        tls_ca: creds.tlsCA.trim() ? creds.tlsCA : undefined,
       };
 
       const res = await fetch("/api/connections", {
@@ -228,6 +265,9 @@ export default function ConnectionForm() {
   const systemDbs = filteredDbs.filter((db) => SYSTEM_DBS.has(db));
 
   const isSqlAuth = creds.authMode === "sql";
+  const hasConnectionString = creds.connectionString.trim().length > 0;
+  // A connection string may carry its own credentials, and some engines accept none.
+  const credentialsRequired = !engineInfo.credentialsOptional && !hasConnectionString;
 
   return (
     <Card className="shadow-lg">
@@ -320,7 +360,32 @@ export default function ConnectionForm() {
                   </button>
                 ))}
               </div>
+              {engineInfo.note && (
+                <p className="text-xs text-amber-600 dark:text-amber-500">{engineInfo.note}</p>
+              )}
             </div>
+
+            {/* Connection string — engines that take a URI */}
+            {engineInfo.supportsConnectionString && (
+              <div className="space-y-1.5">
+                <Label htmlFor="connectionString">
+                  Connection string <span className="text-muted-foreground font-normal">(optional)</span>
+                </Label>
+                <Input
+                  id="connectionString"
+                  type="password"
+                  placeholder="mongodb://user:password@host:27017/?replicaSet=rs0"
+                  value={creds.connectionString}
+                  onChange={handleConnectionStringChange}
+                  autoComplete="off"
+                  spellCheck={false}
+                />
+                <p className="text-[10px] text-muted-foreground">
+                  Paste a mongodb:// or mongodb+srv:// URI to supply hosts and options such as replicaSet or
+                  authSource. A username or password typed below overrides the one in the string.
+                </p>
+              </div>
+            )}
 
             {/* Auth mode — only SQL Server offers Windows authentication */}
             {engineInfo.supportsWindowsAuth && (
@@ -371,7 +436,7 @@ export default function ConnectionForm() {
                   placeholder="e.g., server.example.com"
                   value={creds.server}
                   onChange={handleInputChange("server")}
-                  required
+                  required={!hasConnectionString}
                   autoComplete="off"
                   spellCheck={false}
                 />
@@ -395,25 +460,31 @@ export default function ConnectionForm() {
             {isSqlAuth && (
               <>
                 <div className="space-y-1.5">
-                  <Label htmlFor="username">Username</Label>
+                  <Label htmlFor="username">
+                    Username{" "}
+                    {!credentialsRequired && <span className="text-muted-foreground font-normal">(optional)</span>}
+                  </Label>
                   <Input
                     id="username"
                     placeholder="e.g., admin"
                     value={creds.username}
                     onChange={handleInputChange("username")}
-                    required
+                    required={credentialsRequired}
                     autoComplete="username"
                     spellCheck={false}
                   />
                 </div>
                 <div className="space-y-1.5">
-                  <Label htmlFor="password">Password</Label>
+                  <Label htmlFor="password">
+                    Password{" "}
+                    {!credentialsRequired && <span className="text-muted-foreground font-normal">(optional)</span>}
+                  </Label>
                   <Input
                     id="password"
                     type="password"
                     value={creds.password}
                     onChange={handleInputChange("password")}
-                    required
+                    required={credentialsRequired}
                     autoComplete="current-password"
                   />
                 </div>
@@ -432,7 +503,9 @@ export default function ConnectionForm() {
                 spellCheck={false}
               />
               <p className="text-[10px] text-muted-foreground">
-                Required if your login has no access to the server&apos;s default database (e.g. an Azure SQL contained user)
+                {engineInfo.supportsConnectionString
+                  ? "Leave empty to choose from the databases you can access. Users are authenticated against the admin database unless the connection string sets authSource."
+                  : "Required if your login has no access to the server's default database (e.g. an Azure SQL contained user)"}
               </p>
             </div>
 
@@ -441,12 +514,37 @@ export default function ConnectionForm() {
               <p className="text-xs font-medium text-muted-foreground uppercase tracking-wider">Options</p>
               <label className="flex items-center gap-2 cursor-pointer text-sm">
                 <input type="checkbox" checked={creds.encrypt} onChange={handleInputChange("encrypt")} className="rounded" />
-                <span>Encrypt connection <span className="text-xs text-muted-foreground">(required for Azure SQL)</span></span>
+                <span>
+                  Encrypt connection{" "}
+                  <span className="text-xs text-muted-foreground">
+                    {engineInfo.supportsConnectionString ? "(TLS)" : "(required for Azure SQL)"}
+                  </span>
+                </span>
               </label>
               <label className="flex items-center gap-2 cursor-pointer text-sm">
                 <input type="checkbox" checked={creds.trustServerCertificate} onChange={handleInputChange("trustServerCertificate")} className="rounded" />
                 <span>Trust server certificate <span className="text-xs text-muted-foreground">(for self-signed certificates)</span></span>
               </label>
+              {engineInfo.supportsCaCertificate && (
+                <div className="space-y-1 pt-1">
+                  <Label htmlFor="tlsCA" className="text-xs">
+                    CA certificate <span className="text-muted-foreground font-normal">(optional, PEM)</span>
+                  </Label>
+                  <textarea
+                    id="tlsCA"
+                    value={creds.tlsCA}
+                    onChange={(e) => setField("tlsCA", e.target.value)}
+                    placeholder="-----BEGIN CERTIFICATE-----"
+                    rows={3}
+                    spellCheck={false}
+                    className="w-full rounded-md border border-input bg-background px-3 py-2 font-mono text-[11px] outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                  />
+                  <p className="text-[10px] text-muted-foreground">
+                    Paste the certificate authority to verify the server against, e.g. the Amazon RDS CA bundle
+                    for DocumentDB. Supplying one turns TLS on.
+                  </p>
+                </div>
+              )}
             </div>
 
             <Button type="submit" className="w-full" disabled={loading}>
@@ -470,7 +568,9 @@ export default function ConnectionForm() {
               <span className="font-mono text-xs truncate">{creds.server}{creds.port ? `:${creds.port}` : ""}</span>
               <span className="text-muted-foreground">·</span>
               <span className="text-xs text-muted-foreground">
-                {creds.authMode === "windows" ? "Windows Auth" : creds.username}
+                {creds.authMode === "windows"
+                  ? "Windows Auth"
+                  : creds.username || (hasConnectionString ? "connection string" : "no authentication")}
               </span>
               <Badge variant="secondary" className="text-[10px] ml-auto flex-shrink-0">
                 {databases.length} db{databases.length !== 1 ? "s" : ""}

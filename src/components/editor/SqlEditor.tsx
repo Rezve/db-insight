@@ -32,6 +32,16 @@ import {
   type SchemaIndex,
 } from "@/lib/sql-intellisense";
 import { useEngine } from "@/contexts/engine-context";
+import { parseScript } from "@/lib/mongo-shell/parser";
+import { printScript } from "@/lib/mongo-shell/print";
+import { splitShellStatements } from "@/lib/mongo-shell/split";
+import {
+  MONGO_LANGUAGE_ID,
+  registerMongoLanguage,
+  setShellSchemaSource,
+  shellDiagnostics,
+  type ShellSchema,
+} from "@/lib/mongo-shell/monaco";
 
 // Monaco must not be SSR'd
 const MonacoEditor = dynamic(() => import("@monaco-editor/react"), { ssr: false });
@@ -49,6 +59,8 @@ interface QueryResult {
   planXml?: string;
   /** EXPLAIN output for engines without a structured plan model. */
   planText?: string;
+  /** Set when the rows can be edited in place by key (see ResultsTable). */
+  editTarget?: { table: string; rowKeys: string[]; readOnlyColumns: string[] };
 }
 
 interface SqlEditorProps {
@@ -252,10 +264,15 @@ export default function SqlEditor({
   onClearLogs,
 }: SqlEditorProps) {
   const { capabilities, formatterDialect } = useEngine();
+  // MongoDB engines use mongosh syntax: a different language id, parser-based
+  // diagnostics and formatting, and none of the SQL token analysis below.
+  const isMongo = capabilities.queryLanguage === "mongo-shell";
+  const isMongoRef = useRef(isMongo);
+  isMongoRef.current = isMongo;
 
   // Autocomplete keywords follow the connected engine's dialect.
   useEffect(() => {
-    setKeywordDialect(formatterDialect);
+    if (formatterDialect) setKeywordDialect(formatterDialect);
   }, [formatterDialect]);
 
   function formatDuration(ms: number): string {
@@ -301,6 +318,15 @@ export default function SqlEditor({
     if (!contextSchemaData || !contextSchemaIndex) return;
     schemaRef.current = contextSchemaData;
     schemaIndexRef.current = contextSchemaIndex;
+    if (isMongo) {
+      const shellSchema: ShellSchema = {
+        collections: contextSchemaData.tables.map((t) => ({
+          name: t.name,
+          fields: t.columns.map((c) => ({ name: c.name, dataType: c.dataType })),
+        })),
+      };
+      setShellSchemaSource(() => shellSchema);
+    }
     runDiagnostics();
     updateTableDecorationsRef.current();
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -313,12 +339,14 @@ export default function SqlEditor({
     if (!editorInstance || !monacoInstance) return;
     const model = editorInstance.getModel();
     if (!model) return;
-    if (!index) {
+    if (!isMongoRef.current && !index) {
       monacoInstance.editor.setModelMarkers(model, "sql-intellisense", []);
       return;
     }
     const text = model.getValue();
-    const diags = collectDiagnostics(text, index);
+    // Shell syntax is checked by the same parser that will run it; SQL gets
+    // the schema-aware checks, which need the schema index.
+    const diags = isMongoRef.current ? shellDiagnostics(text) : collectDiagnostics(text, index!);
     const markers = diags.map((d) => {
       const startPos = model.getPositionAt(d.start);
       const endPos = model.getPositionAt(d.end);
@@ -395,6 +423,8 @@ export default function SqlEditor({
     (monacoInstance: typeof import("monaco-editor")) => {
       if (providersRegisteredRef.current) return;
       providersRegisteredRef.current = true;
+      // The mongosh language registers its own providers before the editor mounts.
+      if (isMongoRef.current) return;
 
       const TOP_LEVEL_KEYWORDS = [
         "SELECT", "INSERT", "UPDATE", "DELETE", "EXEC", "EXECUTE", "WITH",
@@ -726,7 +756,8 @@ export default function SqlEditor({
     function updateTableDecorations() {
       const index = schemaIndexRef.current;
       const model = editorInstance.getModel();
-      if (!index || !model) { tableDecorations.clear(); return; }
+      // Table links are found by tokenising SQL; there is no equivalent for shell syntax yet.
+      if (isMongoRef.current || !index || !model) { tableDecorations.clear(); return; }
       tableDecorations.set(
         extractTableNameTokens(model.getValue(), index).map(({ token }) => ({
           range: {
@@ -744,7 +775,7 @@ export default function SqlEditor({
     updateTableDecorations();
 
     editorInstance.onMouseDown((e) => {
-      if (!e.event.ctrlKey) return;
+      if (!e.event.ctrlKey || isMongoRef.current) return;
       const pos = e.target.position;
       const index = schemaIndexRef.current;
       const model = editorInstance.getModel();
@@ -766,7 +797,7 @@ export default function SqlEditor({
         // When ( is typed (possibly auto-closed to ()), Monaco suppresses the suggest
         // widget for bracket completion. Re-trigger it if we're in an INSERT column list.
         const hasOpenParen = e.changes.some((c) => c.text.startsWith("("));
-        if (hasOpenParen && schemaIndexRef.current) {
+        if (hasOpenParen && schemaIndexRef.current && !isMongoRef.current) {
           const pos = editorInstance.getPosition();
           if (pos) {
             const offset = model.getOffsetAt(pos);
@@ -857,17 +888,30 @@ export default function SqlEditor({
 
     let formatted: string;
     try {
-      formatted = formatSql(rawSql, {
-        language: formatterDialect,
-        tabWidth: 2,
-        keywordCase: "upper",
-        expressionWidth: 100,
-        logicalOperatorNewline: "before",
-        newlineBeforeSemicolon: false,
-        linesBetweenQueries: 2,
-      });
-    } catch {
-      toast.error("Could not format the query");
+      if (isMongo) {
+        // Formatting rebuilds the text from the parsed statements, which do
+        // not carry comments. Refuse rather than silently delete them.
+        const parsed = parseScript(rawSql);
+        if (parsed.hadComments) {
+          toast.warning("Formatting would remove the comments in this query. Remove them first.");
+          return;
+        }
+        formatted = printScript(parsed.statements);
+      } else {
+        if (!formatterDialect) throw new Error("No SQL dialect for this engine");
+        formatted = formatSql(rawSql, {
+          language: formatterDialect,
+          tabWidth: 2,
+          keywordCase: "upper",
+          expressionWidth: 100,
+          logicalOperatorNewline: "before",
+          newlineBeforeSemicolon: false,
+          linesBetweenQueries: 2,
+        });
+      }
+    } catch (err) {
+      // A shell syntax error says where the problem is; pass that on.
+      toast.error(isMongo && err instanceof Error ? err.message : "Could not format the query");
       return;
     }
 
@@ -884,6 +928,9 @@ export default function SqlEditor({
   }
 
   function splitSqlQueries(text: string): { text: string; startLine: number }[] {
+    // Shell statements are split by the parser, which knows where each one ends.
+    if (isMongo) return splitShellStatements(text);
+
     // GO is a SQL Server batch separator; Postgres and MySQL split on semicolons only.
     const goPattern = /^\s*GO\s*$/im;
     if (formatterDialect === "tsql" && goPattern.test(text)) {
@@ -959,7 +1006,7 @@ export default function SqlEditor({
       }
     }
     if (!rawSql.trim()) {
-      toast.warning("Enter a SQL query first");
+      toast.warning(isMongo ? "Enter a query first" : "Enter a SQL query first");
       return;
     }
 
@@ -1041,7 +1088,12 @@ export default function SqlEditor({
           fetchingMs: data.fetchingMs ?? 0,
         });
         if (data.truncated) {
-          toast.info(`Results truncated to 1,000 rows (total: ${data.rowCount})`);
+          toast.info(
+            isMongo
+              ? // The read stops at the cap, so the total is not known.
+                `Showing the first ${(data.rows?.length ?? 0).toLocaleString()} documents`
+              : `Results truncated to 1,000 rows (total: ${data.rowCount})`
+          );
         }
         if (compareEnabled && nextPrev) {
           onActiveResultTabChange("compare");
@@ -1150,11 +1202,12 @@ export default function SqlEditor({
           variant="ghost"
           onClick={formatQuery}
           className="h-7 w-7 p-0 hover:ring-1 hover:ring-border"
-          title="Format SQL (Alt+Shift+F)"
+          title={isMongo ? "Format query (Alt+Shift+F)" : "Format SQL (Alt+Shift+F)"}
         >
           <WandSparkles className="h-3.5 w-3.5" />
         </Button>
         <div className="mx-2 h-4 w-px bg-border" />
+        {capabilities.sessionStatistics && (
         <Button
           size="sm"
           variant="ghost"
@@ -1164,7 +1217,10 @@ export default function SqlEditor({
         >
           <BarChart2 className="h-3.5 w-3.5" />
         </Button>
-        <PlanModeSelector planMode={planMode} onPlanModeChange={onPlanModeChange} />
+        )}
+        {capabilities.queryPlan !== false && (
+          <PlanModeSelector planMode={planMode} onPlanModeChange={onPlanModeChange} />
+        )}
         <Button
           size="sm"
           variant="ghost"
@@ -1231,7 +1287,12 @@ export default function SqlEditor({
       {/* Editor */}
       <div style={{ height: editorHeightPx, minHeight: 80, flexShrink: 0 }}>
         <MonacoEditor
-          defaultLanguage="sql"
+          defaultLanguage={isMongo ? MONGO_LANGUAGE_ID : "sql"}
+          // The language has to exist before the model is created, or Monaco
+          // falls back to plain text.
+          beforeMount={(monacoInstance) => {
+            if (isMongo) registerMongoLanguage(monacoInstance);
+          }}
           defaultValue={sql}
           onChange={(v) => onSqlChange(v ?? "")}
           onMount={handleEditorDidMount}

@@ -16,7 +16,8 @@ const geistMono = Geist_Mono({
 
 export const metadata: Metadata = {
   title: "DB Analysis Tool",
-  description: "Database analysis and optimization tool for SQL Server, PostgreSQL and MySQL",
+  description:
+    "Database analysis and optimization tool for SQL Server, PostgreSQL, MySQL, MongoDB and Amazon DocumentDB",
 };
 
 export default function RootLayout({

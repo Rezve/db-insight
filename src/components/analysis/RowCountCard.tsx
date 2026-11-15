@@ -6,6 +6,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Rows3 } from "lucide-react";
 import { useSessionCacheContext } from "@/contexts/session-cache-context";
 import { useCachedFetch } from "@/hooks/use-cached-fetch";
+import { useEngine } from "@/contexts/engine-context";
 
 interface RowCountCardProps {
   tableName: string;
@@ -14,6 +15,7 @@ interface RowCountCardProps {
 
 export default function RowCountCard({ tableName, onRowCount }: RowCountCardProps) {
   const { enabled } = useSessionCacheContext();
+  const isSql = useEngine().capabilities.queryLanguage === "sql";
   const { data, loading, error } = useCachedFetch<{ rowCount: number; source: string }>(
     `row-count:${tableName}`,
     `/api/analysis/row-count?table=${encodeURIComponent(tableName)}`,
@@ -32,7 +34,7 @@ export default function RowCountCard({ tableName, onRowCount }: RowCountCardProp
       <CardHeader className="pb-2">
         <CardTitle className="text-sm font-medium flex items-center gap-2 text-muted-foreground">
           <Rows3 className="h-4 w-4" />
-          Total Rows
+          {isSql ? "Total Rows" : "Total Documents"}
         </CardTitle>
       </CardHeader>
       <CardContent>
@@ -47,7 +49,7 @@ export default function RowCountCard({ tableName, onRowCount }: RowCountCardProp
             </p>
             {source === "metadata" && (
               <p className="text-xs text-muted-foreground mt-1">
-                Approximate (from index metadata)
+                {isSql ? "Approximate (from index metadata)" : "Approximate (from collection metadata)"}
               </p>
             )}
           </div>

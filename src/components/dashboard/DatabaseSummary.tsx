@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import type { DatabaseSummary } from "@/types/db";
 import { useEngine } from "@/contexts/engine-context";
+import { splitTableRef } from "@/lib/table-ref";
 
 function formatSize(sizeGB: number): string {
   if (sizeGB >= 1) return `${sizeGB.toFixed(2)} GB`;
@@ -119,6 +120,12 @@ export default function DatabaseSummary() {
   const largestTableHref = data.largestTableName
     ? `/dashboard/tables/${encodeURIComponent(data.largestTableName)}`
     : null;
+  const [largestSchema, largestName] = data.largestTableName
+    ? splitTableRef(data.largestTableName)
+    : ["", ""];
+
+  const isSql = capabilities.queryLanguage === "sql";
+  const tableNoun = isSql ? "Table" : "Collection";
 
   return (
     <div className="space-y-6">
@@ -161,27 +168,27 @@ export default function DatabaseSummary() {
           <StatCard
             title="Data Size"
             value={formatSize(data.dataSizeGB)}
-            subtitle="heap + clustered"
+            subtitle={isSql ? "heap + clustered" : undefined}
             icon={<Database className={iconCls} />}
           />
           <StatCard
             title="Index Overhead"
             value={formatSize(data.indexSizeGB)}
-            subtitle="nonclustered indexes"
+            subtitle={isSql ? "nonclustered indexes" : undefined}
             icon={<BarChart2 className={iconCls} />}
           />
           <StatCard
-            title="Largest Table"
+            title={`Largest ${tableNoun}`}
             value={
               largestTableHref ? (
                 <Link href={largestTableHref} className="hover:underline text-primary truncate block max-w-full">
-                  {data.largestTableName?.split(".").pop() ?? data.largestTableName}
+                  {largestName || data.largestTableName}
                 </Link>
               ) : (
                 <span className="text-muted-foreground text-base">—</span>
               )
             }
-            subtitle={data.largestTableName?.includes(".") ? data.largestTableName.split(".")[0] : undefined}
+            subtitle={largestSchema || undefined}
             icon={<TrendingUp className={iconCls} />}
           />
         </div>
@@ -206,19 +213,23 @@ export default function DatabaseSummary() {
                 value={formatNumber(data.totalScans)}
                 icon={<Activity className={iconCls} />}
               />
-              <StatCard
-                title="Index Lookups"
-                value={formatNumber(data.totalLookups)}
-                icon={<Activity className={iconCls} />}
-              />
+              {isSql && (
+                <StatCard
+                  title="Index Lookups"
+                  value={formatNumber(data.totalLookups)}
+                  icon={<Activity className={iconCls} />}
+                />
+              )}
             </>
           )}
-          <StatCard
-            title="Server Uptime"
-            value={formatUptime(data.uptimeMinutes)}
-            subtitle={data.sqlVersion}
-            icon={<Clock className={iconCls} />}
-          />
+          {capabilities.serverUptime && (
+            <StatCard
+              title="Server Uptime"
+              value={formatUptime(data.uptimeMinutes)}
+              subtitle={data.sqlVersion}
+              icon={<Clock className={iconCls} />}
+            />
+          )}
         </div>
         <p className="text-xs text-muted-foreground mt-2">
           Activity counters reset when {engineLabel} restarts.
@@ -265,29 +276,36 @@ export default function DatabaseSummary() {
 
       {/* Schema Health */}
       <div>
-        <SectionHeading>Schema Health</SectionHeading>
+        {/* Declared-schema metrics mean nothing where the schema is inferred. */}
+        <SectionHeading>{capabilities.inferredSchema ? "Data" : "Schema Health"}</SectionHeading>
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+          {!capabilities.inferredSchema && (
+            <>
+              <StatCard
+                title="Total Columns"
+                value={formatNumber(data.totalColumnCount)}
+                icon={<Hash className={iconCls} />}
+              />
+              <StatCard
+                title="PK Coverage"
+                value={`${pkPct}%`}
+                subtitle={`${data.tablesWithPK} of ${data.tableCount} tables`}
+                icon={<ShieldCheck className={iconCls} />}
+                variant={pkPct < 100 ? "warning" : "default"}
+              />
+            </>
+          )}
+          {capabilities.foreignKeys && (
+            <StatCard
+              title="Foreign Keys"
+              value={formatNumber(data.foreignKeyCount)}
+              icon={<Link2 className={iconCls} />}
+            />
+          )}
           <StatCard
-            title="Total Columns"
-            value={formatNumber(data.totalColumnCount)}
-            icon={<Hash className={iconCls} />}
-          />
-          <StatCard
-            title="PK Coverage"
-            value={`${pkPct}%`}
-            subtitle={`${data.tablesWithPK} of ${data.tableCount} tables`}
-            icon={<ShieldCheck className={iconCls} />}
-            variant={pkPct < 100 ? "warning" : "default"}
-          />
-          <StatCard
-            title="Foreign Keys"
-            value={formatNumber(data.foreignKeyCount)}
-            icon={<Link2 className={iconCls} />}
-          />
-          <StatCard
-            title="Approx. Total Rows"
+            title={isSql ? "Approx. Total Rows" : "Approx. Total Documents"}
             value={formatNumber(data.totalRows)}
-            subtitle="from sys.partitions metadata"
+            subtitle={isSql ? "from table metadata" : "from database statistics"}
             icon={<Database className={iconCls} />}
           />
         </div>
@@ -297,10 +315,16 @@ export default function DatabaseSummary() {
       <div>
         <SectionHeading>Object Inventory</SectionHeading>
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-          <StatCard title="Tables" value={formatNumber(data.tableCount)} icon={<Table2 className={iconCls} />} />
-          <StatCard title="Views" value={formatNumber(data.viewCount)} icon={<Eye className={iconCls} />} />
-          <StatCard title="Stored Procedures" value={formatNumber(data.procedureCount)} icon={<Code2 className={iconCls} />} />
-          <StatCard title="Functions" value={formatNumber(data.functionCount)} icon={<FunctionSquare className={iconCls} />} />
+          <StatCard title={`${tableNoun}s`} value={formatNumber(data.tableCount)} icon={<Table2 className={iconCls} />} />
+          {capabilities.views && (
+            <StatCard title="Views" value={formatNumber(data.viewCount)} icon={<Eye className={iconCls} />} />
+          )}
+          {capabilities.storedProcedures && (
+            <StatCard title="Stored Procedures" value={formatNumber(data.procedureCount)} icon={<Code2 className={iconCls} />} />
+          )}
+          {capabilities.functions && (
+            <StatCard title="Functions" value={formatNumber(data.functionCount)} icon={<FunctionSquare className={iconCls} />} />
+          )}
         </div>
       </div>
     </div>

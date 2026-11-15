@@ -1,15 +1,14 @@
 # DB Insight
 
-A self-hosted database analysis tool built with Next.js. Connect to a SQL Server, PostgreSQL or MySQL database and explore its schema, run queries, analyze table distributions, inspect indexes, and visualize execution plans — all from a browser UI with credentials that never leave your machine.
+A self-hosted database analysis tool built with Next.js. Connect to a SQL Server, PostgreSQL, MySQL, MongoDB or Amazon DocumentDB database and explore its schema, run queries, analyze table distributions, inspect indexes, and visualize execution plans — all from a browser UI with credentials that never leave your machine.
 
-> Built for developers and DBAs who want a lightweight, local-first alternative to heavyweight SQL Server Management Studio, pgAdmin or MySQL Workbench features. No telemetry, no cloud dependency — your credentials stay on your machine.
+> Built for developers and DBAs who want a lightweight, local-first alternative to heavyweight SQL Server Management Studio, pgAdmin, MySQL Workbench or MongoDB Compass features. No telemetry, no cloud dependency — your credentials stay on your machine.
 
-**Supports:** SQL Server 2016+ / Azure SQL, PostgreSQL 12+, and MySQL 8+.
+**Supports:** SQL Server 2016+ / Azure SQL, PostgreSQL 12+, MySQL 8+, MongoDB, and
+Amazon DocumentDB ([untested against a live cluster](#amazon-documentdb)).
 
 Not every feature exists on every engine. Each driver declares what it supports and
-the UI hides the rest — for example the missing-index advisor and the graphical
-execution plan are SQL Server only, and PostgreSQL/MySQL show their `EXPLAIN` output
-as text instead.
+the UI hides the rest — see [Engine support](#engine-support).
 
 <!-- Add a screenshot here: docs/screenshot.png -->
 
@@ -18,6 +17,7 @@ as text instead.
 ## Contents
 
 - [Features](#features)
+- [Engine support](#engine-support)
 - [Running with Docker (recommended)](#running-with-docker-recommended)
 - [Running Locally (development)](#running-locally-development)
 - [Configuration](#configuration)
@@ -39,6 +39,61 @@ as text instead.
 - **Column Distribution** — selectivity analysis and data distribution histograms using column statistics
 - **First-run setup wizard** — guides you through configuration on first launch; no manual config files required
 - **Dark mode** support
+
+---
+
+## Engine support
+
+| Feature | SQL Server | PostgreSQL | MySQL | MongoDB / DocumentDB |
+|---|---|---|---|---|
+| Tables / collections, views, sizes, row counts | ✓ | ✓ | ✓ | ✓ |
+| Stored procedures | ✓ | ✓ | ✓ | — |
+| Triggers, foreign keys | ✓ | ✓ | ✓ | — |
+| Schema tab | Declared columns | Declared columns | Declared columns | Fields inferred from sampled documents |
+| Data preview, column distribution | ✓ | ✓ | ✓ | ✓ |
+| Index list, sizes and usage | ✓ | ✓ | ✓ | ✓ |
+| Missing-index advisor | ✓ | — | — | — |
+| Alter table (columns, keys) | ✓ | ✓ | ✓ | — |
+| Index maintenance | Drop, disable, rebuild, reorganize | Drop, rebuild, reorganize | Drop, rebuild, reorganize | Drop only |
+| Query editor | T-SQL | SQL | SQL | mongosh-style shell syntax |
+| Execution plan | Graphical + text | `EXPLAIN` text | `EXPLAIN` text | `explain()` JSON |
+| STATISTICS IO/TIME | ✓ | — | — | — |
+| Inline edit in the results grid | ✓ | ✓ | ✓ | `find` results, top-level fields, by `_id` |
+| MCP server (read-only tools) | ✓ | ✓ | ✓ | ✓ |
+
+### MongoDB
+
+- **Connecting.** Fill in host, port, user and password, or paste a `mongodb://` /
+  `mongodb+srv://` connection string. When both are given, a username/password typed
+  into the form overrides the one in the connection string, and the database field
+  overrides its path. Credentials are optional for instances without authentication.
+  A CA certificate (PEM) can be pasted for TLS verification.
+- **Editor.** Queries are written in mongosh style, for example
+  `db.orders.find({ status: "paid" }).sort({ createdAt: -1 }).limit(50)`. The text is
+  parsed, never evaluated as JavaScript: `find`, `findOne`, `aggregate`,
+  `countDocuments`, `distinct`, `getIndexes`, `stats`, the insert/update/replace/delete
+  methods, `createIndex` and `dropIndex` are supported, with literals such as
+  `ObjectId(...)`, `ISODate(...)`, `NumberLong(...)` and `NumberDecimal(...)`.
+  Functions, operators, variables and `db.runCommand` are rejected. Collections whose
+  names are not plain identifiers are written `db.getCollection("audit.events")`.
+- **Schema is inferred.** MongoDB has no declared schema, so the Schema tab, editor
+  autocomplete and the MCP `get_schema` tool sample up to 1,000 documents per
+  collection and report each field path, the types seen and how often it is present.
+  Fields that occur only outside the sample are not listed.
+- **MCP.** `run_query` accepts read methods only, and every aggregation stage is
+  checked against an allowlist (so `$out`, `$merge`, `$where` and `$function` are
+  refused, including inside `$lookup` / `$unionWith` / `$facet`). MongoDB has no
+  engine-level read-only mode, so for a hard guarantee connect with a read-only user.
+
+### Amazon DocumentDB
+
+DocumentDB uses the same driver as MongoDB with different defaults: TLS on,
+`retryWrites=false`, no `mongodb+srv://`, and no `$facet` / `$bucket` in the queries the
+app issues. **This path was written from AWS's documented differences and has not been
+tested against a live cluster** — treat it as experimental and please report what breaks.
+IAM authentication is not supported. Clusters are reachable only from inside their VPC,
+so run DB Insight there or through a tunnel, and paste the Amazon RDS CA bundle into the
+CA certificate field to verify TLS.
 
 ---
 
@@ -103,7 +158,7 @@ image: yourdockerhubuser/db-insight:0.1.0
 ### Prerequisites
 
 - Node.js 20+
-- Access to a SQL Server, PostgreSQL or MySQL instance
+- Access to a SQL Server, PostgreSQL, MySQL or MongoDB instance
 
 ### Setup
 
@@ -132,22 +187,27 @@ This also uses `./data/` for storage — the same folder as `npm run dev`, so yo
 ### Test databases for development
 
 To work on multi-engine support without pointing at a real server, start seeded
-PostgreSQL and MySQL instances:
+PostgreSQL, MySQL and MongoDB instances:
 
 ```bash
 docker compose -f docker-compose.dev-databases.yml up -d
 ```
 
-Both are seeded with the same small schema (tables, a view, foreign keys, indexes,
-a generated column and a stored routine), so every panel has something to show:
+PostgreSQL and MySQL are seeded with the same small schema (tables, a view, foreign
+keys, indexes, a generated column and a stored routine), so every panel has something
+to show. MongoDB gets the equivalent collections plus nested documents, mixed-type and
+sparse fields, a view, and collections with awkward names (`audit.events`):
 
 | Engine | Host | Port | User | Password | Database |
 |---|---|---|---|---|---|
 | PostgreSQL | localhost | 55432 | dbinsight | dbinsight | demo |
 | MySQL | localhost | 33306 | dbinsight | dbinsight | demo |
+| MongoDB | localhost | 57017 | dbinsight | dbinsight | demo |
 
-The ports are deliberately non-standard so they do not collide with a PostgreSQL
-or MySQL already installed on the machine. Stop them with
+There is no local stand-in for Amazon DocumentDB; it only runs inside AWS.
+
+The ports are deliberately non-standard so they do not collide with a server
+already installed on the machine. Stop them with
 `docker compose -f docker-compose.dev-databases.yml down` (add `-v` to discard the data).
 
 ---
@@ -233,9 +293,9 @@ Use the Small sample size for initial exploration on large tables. Full scans on
 |---|---|
 | Framework | Next.js 16 (App Router) + React 19 + TypeScript |
 | Styling | Tailwind CSS v4 + shadcn/ui |
-| Editor | Monaco Editor with SQL autocomplete |
+| Editor | Monaco Editor with SQL and mongosh-syntax autocomplete |
 | Charts | Recharts |
-| Database | mssql v11 (SQL Server / Azure SQL), pg (PostgreSQL), mysql2 (MySQL) |
+| Database | mssql v11 (SQL Server / Azure SQL), pg (PostgreSQL), mysql2 (MySQL), mongodb v6 (MongoDB / DocumentDB) |
 | Local storage | better-sqlite3 (saved connections, editor tabs, query history) |
 | Session | iron-session (encrypted cookie, server-side pool store) |
 | Encryption | AES-256-GCM (saved connection passwords) |
@@ -253,19 +313,26 @@ src/
 │   ├── setup/                # First-run setup wizard
 │   ├── connect/              # Connection page
 │   ├── dashboard/            # Database overview (tables + views)
-│   │   ├── editor/           # SQL editor
-│   │   ├── history/          # Query history
+│   │   ├── editor/           # Query editor
+│   │   ├── history/          # Database snapshot history
+│   │   ├── mcp/              # MCP server settings, approvals, audit log
 │   │   ├── settings/         # App settings
-│   │   └── tables/[name]/    # Per-table analysis
+│   │   ├── tables/[name]/    # Per-table analysis
+│   │   ├── views/[name]/     # View definition
+│   │   ├── procedures/[name]/# Stored procedure definition
+│   │   └── triggers/...      # Trigger detail
 │   └── api/
 │       ├── setup/            # First-run config endpoint
 │       ├── health/           # Health check (GET /api/health)
 │       ├── connect/          # Authenticate + create connection pool
 │       ├── disconnect/       # Close session
-│       ├── query/            # Execute SQL + return plan / statistics
+│       ├── query/            # Execute a query + return plan / statistics
+│       ├── update/           # Inline edits from the results grid
 │       ├── connections/      # Saved connection CRUD
-│       ├── schema/           # Tables, columns, procedures, functions
-│       └── analysis/         # Row count, table size, indexes, distribution
+│       ├── schema/           # Tables, columns, procedures, functions, DDL
+│       ├── analysis/         # Row count, table size, indexes, distribution
+│       ├── summary/          # Database summary + history snapshots
+│       └── mcp/              # MCP endpoint, status, approvals, log
 ├── components/
 │   ├── editor/               # SqlEditor, ResultsTable, QueryPlanVisualizer
 │   ├── analysis/             # ColumnDistribution, IndexList, MissingIndexes
@@ -279,8 +346,23 @@ src/
     ├── editor-db.ts          # SQLite: saved connections, editor tabs
     ├── stats-db.ts           # SQLite: database snapshots
     ├── crypto.ts             # AES-256-GCM encrypt/decrypt
-    ├── db.ts                 # executeQuery() helper
-    └── sql-queries.ts        # SQL strings
+    ├── engine-options.ts     # Per-engine connect-form defaults
+    ├── table-ref.ts          # Splits "schema.table" / "db.collection" refs
+    ├── mongo-uri.ts          # Browser-safe MongoDB URI parsing + redaction
+    ├── mongo-shell/          # mongosh-syntax lexer, parser, printer,
+    │                         #   read-only guard, Monaco language (no `mongodb` import)
+    ├── mcp/                  # MCP tools, read-only guard, approvals
+    └── db/
+        ├── types.ts          # DbDriver contract + capability flags
+        ├── registry.ts       # Engine → driver (server only)
+        ├── ddl-registry.ts   # Engine → DDL builders / quoting (browser-safe)
+        ├── index.ts          # runIntrospection(), runPrepared(), pool helpers
+        └── drivers/
+            ├── sqlserver/    # index.ts, queries.ts, ddl.ts
+            ├── postgres/
+            ├── mysql/
+            └── mongodb/      # MongoDB + DocumentDB: introspect, infer,
+                              #   execute, materialize, edit, normalize
 ```
 
 </details>

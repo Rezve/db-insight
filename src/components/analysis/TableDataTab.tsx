@@ -5,6 +5,7 @@ import { Play, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import ResultsTable from "@/components/editor/ResultsTable";
 import { useEngine } from "@/contexts/engine-context";
+import { splitTableRef } from "@/lib/table-ref";
 
 interface TableDataTabProps {
   tableName: string;
@@ -63,10 +64,12 @@ function buildDefaultQuery(
   previewQuery: (schema: string, table: string, limit: number) => string,
   defaultSchema: string
 ): string {
-  const [schema, table] = tableName.includes(".")
-    ? (tableName.split(".", 2) as [string, string])
-    : [defaultSchema, tableName];
+  const [schema, table] = splitTableRef(tableName, defaultSchema);
   return previewQuery(schema, table, 100);
+}
+
+function escapeHtml(text: string): string {
+  return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 }
 
 const SHARED_STYLE: React.CSSProperties = {
@@ -81,12 +84,14 @@ const SHARED_STYLE: React.CSSProperties = {
 };
 
 export default function TableDataTab({ tableName }: TableDataTabProps) {
-  const { previewQuery, defaultSchema } = useEngine();
+  const { previewQuery, defaultSchema, capabilities } = useEngine();
   const defaultSql = buildDefaultQuery(tableName, previewQuery, defaultSchema);
+  // The keyword rules are SQL; other query languages are shown uncoloured.
+  const highlight = capabilities.queryLanguage === "sql" ? highlightSQL : escapeHtml;
 
   // Uncontrolled textarea — sqlRef always holds current value without triggering re-renders
   const sqlRef = useRef(defaultSql);
-  const highlightedRef = useRef(highlightSQL(defaultSql) + " ");
+  const highlightedRef = useRef(highlight(defaultSql) + " ");
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const preRef = useRef<HTMLPreElement>(null);
 
@@ -129,7 +134,7 @@ export default function TableDataTab({ tableName }: TableDataTabProps) {
   }, []);
 
   function updateHighlight(val: string) {
-    const html = highlightSQL(val) + " ";
+    const html = highlight(val) + " ";
     highlightedRef.current = html;
     if (preRef.current) preRef.current.innerHTML = html;
   }

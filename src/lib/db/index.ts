@@ -34,7 +34,25 @@ export async function runIntrospection<T = Record<string, unknown>>(
   sessionId: string,
   prepared: PreparedQuery
 ): Promise<T[]> {
+  if (prepared.native) {
+    const driver = getSessionDriver(sessionId);
+    if (!driver.runNative) {
+      throw new Error(`${driver.label} cannot run native operation "${prepared.native.op}".`);
+    }
+    const pool = await getOrCreatePool(sessionId);
+    return (await driver.runNative(pool, prepared.native)) as T[];
+  }
   return executeQuery<T>(sessionId, prepared.sql, prepared.params);
+}
+
+/** Runs either raw query text or a prepared (possibly native) query. */
+export async function runPrepared<T = Record<string, unknown>>(
+  sessionId: string,
+  query: string | PreparedQuery
+): Promise<T[]> {
+  return typeof query === "string"
+    ? executeQuery<T>(sessionId, query)
+    : runIntrospection<T>(sessionId, query);
 }
 
 /** Runs a query and returns the full result, including row counts and messages. */

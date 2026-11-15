@@ -1,8 +1,8 @@
 import type { SampleSize, TableColumnDetail, ExtendedColumnDetail, IndexInfo } from "@/types/analysis";
 
-export type DbEngine = "sqlserver" | "postgres" | "mysql";
+export type DbEngine = "sqlserver" | "postgres" | "mysql" | "mongodb" | "documentdb";
 
-export const DB_ENGINES: DbEngine[] = ["sqlserver", "postgres", "mysql"];
+export const DB_ENGINES: DbEngine[] = ["sqlserver", "postgres", "mysql", "mongodb", "documentdb"];
 
 export function isDbEngine(value: unknown): value is DbEngine {
   return typeof value === "string" && (DB_ENGINES as string[]).includes(value);
@@ -20,6 +20,14 @@ export interface ConnectInput {
   password?: string;
   encrypt: boolean;
   trustServerCertificate: boolean;
+  /**
+   * A full `mongodb://` or `mongodb+srv://` URI (MongoDB engines only). It
+   * supplies hosts and options; non-empty `username` / `password` fields
+   * override any credentials inside it.
+   */
+  connectionString?: string;
+  /** PEM text of a CA certificate to trust, e.g. the Amazon RDS CA bundle. */
+  tlsCA?: string;
 }
 
 /* ------------------------------------------------------------------ *
@@ -44,10 +52,49 @@ export interface QueryParam {
 
 export type QueryParams = Record<string, QueryParam>;
 
+/**
+ * An operation a non-SQL driver runs through its own client API instead of as
+ * query text. `op` names the operation; the driver that issued it interprets it.
+ */
+export interface NativeOp {
+  op: string;
+  args?: Record<string, unknown>;
+}
+
 /** A query plus its bound parameters, as produced by the introspection builders. */
 export interface PreparedQuery {
+  /** Query text. Empty when `native` carries the operation instead. */
   sql: string;
   params?: QueryParams;
+  /**
+   * Set by engines with no SQL (MongoDB). When present, the query is executed
+   * through `DbDriver.runNative` and must return rows with the same column
+   * names the SQL engines produce for the same builder.
+   */
+  native?: NativeOp;
+}
+
+export interface QueryOptions {
+  /** Upper bound on rows fetched from the server, where the driver can push it down. */
+  maxRows?: number;
+  timeoutMs?: number;
+}
+
+/** A batch of data-grid cell edits, addressed by the row keys in `EditTarget`. */
+export interface GridEditRequest {
+  table: string;
+  updates: { key: string; set: Record<string, string | null> }[];
+}
+
+/**
+ * Tells the data grid that a result's rows map one-to-one onto rows of `table`
+ * and can be edited in place. `rowKeys[i]` identifies `rows[i]`.
+ */
+export interface EditTarget {
+  table: string;
+  rowKeys: string[];
+  /** Columns that must not be edited (the row key itself). */
+  readOnlyColumns: string[];
 }
 
 export interface ResultColumn {
@@ -66,6 +113,8 @@ export interface NeutralResult {
    * currently produces these (actual-execution-plan batches rely on it).
    */
   recordsets?: Record<string, unknown>[][];
+  /** Present when the driver can edit this result's rows in place (MongoDB `find`). */
+  editTarget?: EditTarget;
 }
 
 /** Opaque connection pool wrapper. `raw` is the driver's own pool object. */
@@ -116,6 +165,29 @@ export interface DriverCapabilities {
   /** Connections are pinned to one database; switching requires a new pool. */
   databasePinnedToConnection: boolean;
   queryPlan: "showplan-xml" | "explain-json" | "explain-text" | false;
+
+  /** What the query editor, data preview and MCP `run_query` speak. */
+  queryLanguage: "sql" | "mongo-shell";
+  views: boolean;
+  triggers: boolean;
+  foreignKeys: boolean;
+  /** Columns have a declared definition that can be altered (type, default, rename). */
+  columnDdl: boolean;
+  /** Existing indexes can be dropped from the table page. */
+  indexManagement: boolean;
+  /**
+   * The index dialog offers disable / rebuild / reorganize. Separate from
+   * `indexDisableRebuild`, which only says whether *disabling* is real: Postgres
+   * and MySQL cannot disable an index but do support rebuild.
+   */
+  indexMaintenance: boolean;
+  /** A `CREATE TABLE` script can be generated for a table. */
+  ddlPreview: boolean;
+  /** Column lists are inferred from sampled rows rather than declared. */
+  inferredSchema: boolean;
+  columnDistribution: boolean;
+  /** Query-result cells can be edited in place. */
+  inlineEdit: boolean;
 }
 
 /* ------------------------------------------------------------------ *
@@ -125,7 +197,12 @@ export interface DriverCapabilities {
 export interface IntrospectionQueries {
   listTables(): PreparedQuery;
   listStoredProcedures(): PreparedQuery;
-  schemaColumns(): PreparedQuery;
+  /**
+   * Columns of every table. `only` is a hint for engines where listing columns
+   * is expensive (MongoDB samples documents); SQL engines ignore it and callers
+   * must still filter the rows.
+   */
+  schemaColumns(only?: { schema: string; table: string }): PreparedQuery;
   schemaRoutines(): PreparedQuery;
   schemaForeignKeys(): PreparedQuery;
   schemaParameters(): PreparedQuery;
@@ -168,9 +245,14 @@ export interface IntrospectionQueries {
 export interface DistributionQueries {
   /** Table expression to analyse — the whole table or a sampled subset. */
   sampleClause(schema: string, table: string, sampleSize: SampleSize): string;
-  rowCount(sampleClause: string): string;
-  baseStats(quotedColumn: string, sampleClause: string, isNumeric: boolean): string;
-  topValues(quotedColumn: string, sampleClause: string, totalRows: number, limit: number): string;
+  rowCount(sampleClause: string): string | PreparedQuery;
+  baseStats(quotedColumn: string, sampleClause: string, isNumeric: boolean): string | PreparedQuery;
+  topValues(
+    quotedColumn: string,
+    sampleClause: string,
+    totalRows: number,
+    limit: number
+  ): string | PreparedQuery;
   isNumericType(dataType: string): boolean;
   isDateType(dataType: string): boolean;
 }
@@ -237,7 +319,15 @@ export interface DdlBuilders {
    * different verb set, so the allowlist travels with the driver.
    */
   allowedStatementPrefixes: string[];
+  /**
+   * Replaces the prefix check for engines whose statements are not SQL. Must be
+   * pure: this object is also bundled for the browser.
+   */
+  isAllowedStatement?(statement: string): boolean;
 }
+
+/** Dialect names understood by `sql-formatter`. */
+export type SqlDialect = "tsql" | "postgresql" | "mysql";
 
 /* ------------------------------------------------------------------ *
  * Driver
@@ -252,21 +342,39 @@ export interface DbDriver {
   defaultSchema: string;
   /** Database to connect to when enumerating databases. */
   bootstrapDatabase?: string;
-  /** Dialect name understood by `sql-formatter`. */
-  formatterDialect: "tsql" | "postgresql" | "mysql";
+  /** Dialect for `sql-formatter`; null when the engine's query language is not SQL. */
+  formatterDialect: SqlDialect | null;
 
   buildConfig(input: ConnectInput, database: string): unknown;
   createPool(config: unknown): Promise<PoolHandle>;
   closePool(pool: PoolHandle): Promise<void>;
   isConnected(pool: PoolHandle): boolean;
 
-  query(pool: PoolHandle, sql: string, params?: QueryParams): Promise<NeutralResult>;
+  query(
+    pool: PoolHandle,
+    sql: string,
+    params?: QueryParams,
+    options?: QueryOptions
+  ): Promise<NeutralResult>;
+  /** Executes a `PreparedQuery.native` operation. Only non-SQL drivers implement it. */
+  runNative?(pool: PoolHandle, native: NativeOp): Promise<Record<string, unknown>[]>;
+  /** Applies data-grid edits natively, for engines where an `UPDATE` cannot be built. */
+  applyGridEdits?(pool: PoolHandle, request: GridEditRequest): Promise<number>;
+  /**
+   * Throws `ReadOnlyViolation`-style errors when `text` is not a single
+   * read-only statement. Replaces the SQL guard for non-SQL engines.
+   */
+  assertReadOnly?(text: string): void;
   /**
    * Runs `sql` in a transaction that is always rolled back, with a statement
    * timeout, and read-only at the engine level where the engine supports it
    * (Postgres, MySQL). Used for untrusted callers such as the MCP server.
    */
-  readOnlyQuery(pool: PoolHandle, sql: string, options: { timeoutMs: number }): Promise<NeutralResult>;
+  readOnlyQuery(
+    pool: PoolHandle,
+    sql: string,
+    options: { timeoutMs: number; maxRows?: number }
+  ): Promise<NeutralResult>;
   explain(pool: PoolHandle, sql: string, mode: PlanMode): Promise<PlanResult>;
 
   listDatabases(pool: PoolHandle): Promise<string[]>;

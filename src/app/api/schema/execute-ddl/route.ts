@@ -29,7 +29,10 @@ export async function POST(req: NextRequest) {
     }
 
     const driver = getSessionDriver(session.sessionId);
-    if (!isAllowedDDL(sql, driver.ddl.allowedStatementPrefixes)) {
+    const allowed = driver.ddl.isAllowedStatement
+      ? driver.ddl.isAllowedStatement(sql)
+      : isAllowedDDL(sql, driver.ddl.allowedStatementPrefixes);
+    if (!allowed) {
       return NextResponse.json({ error: "Disallowed DDL statement" }, { status: 400 });
     }
 

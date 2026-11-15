@@ -4,16 +4,23 @@ import { useEffect, useState } from "react";
 import { AlertCircle, Loader2, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
+import { ENGINE_OPTIONS } from "@/lib/engine-options";
 
 interface SavedConnection {
   id: string;
   name: string;
   tag?: string;
   color?: string;
+  engine?: string;
   server: string;
   port?: number;
   auth_mode: string;
   username?: string;
+}
+
+function engineLabel(engine: string | undefined): string {
+  const option = ENGINE_OPTIONS.find((o) => o.value === engine);
+  return option ? `${option.label} · ` : "";
 }
 
 interface SavedConnectionsListProps {
@@ -115,6 +122,8 @@ export function SavedConnectionsList({ onSelect, isLoading, connectingId, onLoad
                 </div>
               </div>
               <div className="mt-1 text-xs text-gray-600 dark:text-gray-400 ml-5">
+                {/* With several engines, the host alone no longer says what this connects to. */}
+                {engineLabel(conn.engine)}
                 {conn.server}
                 {conn.port && `:${conn.port}`}
                 {conn.username && ` (${conn.username})`}

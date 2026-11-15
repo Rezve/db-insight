@@ -22,18 +22,23 @@ async function SidebarLoader({ sessionId }: { sessionId: string }) {
   let triggers: TriggerInfo[] = [];
 
   try {
-    const { introspection } = getSessionDriver(sessionId);
+    const { introspection, capabilities } = getSessionDriver(sessionId);
     const [tableRows, spRows, triggerRows] = await Promise.all([
       runIntrospection<{ schema: string; name: string; type: string }>(
         sessionId,
         introspection.listTables()
       ),
-      runIntrospection<{ schema: string; name: string }>(
-        sessionId,
-        introspection.listStoredProcedures()
-      ),
+      // Sections the engine does not have are hidden, so do not query for them.
+      capabilities.storedProcedures
+        ? runIntrospection<{ schema: string; name: string }>(
+            sessionId,
+            introspection.listStoredProcedures()
+          )
+        : [],
       // Triggers are secondary; a failure here should not blank the rest of the sidebar.
-      runIntrospection<TriggerInfo>(sessionId, introspection.listTriggers()).catch(() => []),
+      capabilities.triggers
+        ? runIntrospection<TriggerInfo>(sessionId, introspection.listTriggers()).catch(() => [])
+        : [],
     ]);
 
     tables = tableRows.map((row) => ({

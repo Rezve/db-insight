@@ -4,6 +4,7 @@
   "private": true,
   "scripts": {
     "dev": "next dev",
+    "prebuild": "node scripts/ensure-deps.mjs",
     "build": "next build",
     "start": "next start"
   },
@@ -16,6 +17,7 @@
     "clsx": "^2.1.1",
     "iron-session": "^8.0.4",
     "lucide-react": "^0.575.0",
+    "mongodb": "^6.22.0",
     "mssql": "^11.0.1",
     "mysql2": "^3.24.4",
     "next": "^16.4.6",

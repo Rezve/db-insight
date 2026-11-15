@@ -11,6 +11,7 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { AlertCircle, Save, X, Loader2 } from "lucide-react";
+import { useEngine } from "@/contexts/engine-context";
 
 interface Column {
   name: string;
@@ -27,6 +28,11 @@ interface ResultsTableProps {
     error?: string;
     lineNumber?: number;
     rowsAffected?: number[];
+    /**
+     * Sent by engines that address rows by an opaque key instead of a primary
+     * key in a WHERE clause (MongoDB's `_id`). `rowKeys[i]` identifies `rows[i]`.
+     */
+    editTarget?: { table: string; rowKeys: string[]; readOnlyColumns: string[] };
   } | null;
   loading: boolean;
   resultSql?: string | null;
@@ -81,6 +87,9 @@ export default function ResultsTable({
   loading,
   resultSql,
 }: ResultsTableProps) {
+  const { capabilities } = useEngine();
+  const isSql = capabilities.queryLanguage === "sql";
+  const editTarget = capabilities.inlineEdit ? result?.editTarget : undefined;
   // rowIdx -> colName -> new value
   const [edits, setEdits] = useState<Map<number, Map<string, string | null>>>(
     new Map(),
@@ -110,7 +119,10 @@ export default function ResultsTable({
     setEdits(new Map());
     setEditingCell(null);
     setSaveError(null);
-    const table = resultSql ? extractSingleTable(resultSql) : null;
+    // Working out the source table from the query text only works for SQL;
+    // other engines say what is editable through `editTarget`.
+    const table =
+      isSql && capabilities.inlineEdit && resultSql ? extractSingleTable(resultSql) : null;
     setSourceTable(table);
     if (!table) {
       setPkColumns([]);
@@ -127,6 +139,7 @@ export default function ResultsTable({
         );
       })
       .catch(() => setPkColumns([]));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [resultSql]);
 
   useEffect(() => {
@@ -139,9 +152,15 @@ export default function ResultsTable({
     }
   }, [result]);
 
-  function canEdit(row: Record<string, unknown>): boolean {
+  function canEdit(row: Record<string, unknown>, rowIdx: number): boolean {
+    if (editTarget) return editTarget.rowKeys[rowIdx] !== undefined;
     if (!sourceTable || pkColumns.length === 0) return false;
     return pkColumns.every((pk) => pk in row);
+  }
+
+  /** The row key itself is never editable. */
+  function canEditColumn(colName: string): boolean {
+    return !editTarget?.readOnlyColumns.includes(colName);
   }
 
   function commitEdit(
@@ -167,23 +186,25 @@ export default function ResultsTable({
   }
 
   async function saveEdits() {
-    if (!sourceTable || edits.size === 0) return;
+    const table = editTarget?.table ?? sourceTable;
+    if (!table || edits.size === 0) return;
     setSaving(true);
     setSaveError(null);
     try {
       const updates = Array.from(edits.entries()).map(([rowIdx, rowMap]) => {
+        const set: Record<string, unknown> = {};
+        for (const [col, val] of rowMap) set[col] = val;
+        if (editTarget) return { key: editTarget.rowKeys[rowIdx], set };
         const originalRow = originalRowsRef.current[rowIdx] ?? {};
         const where: Record<string, unknown> = {};
         for (const pk of pkColumns) where[pk] = originalRow[pk];
-        const set: Record<string, unknown> = {};
-        for (const [col, val] of rowMap) set[col] = val;
         return { where, set };
       });
 
       const res = await fetch("/api/update", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ table: sourceTable, updates }),
+        body: JSON.stringify({ table, updates }),
       });
       const data = await res.json();
       if (!res.ok || data.error) {
@@ -322,7 +343,10 @@ export default function ResultsTable({
       )}
       {result.truncated && (
         <div className="px-4 py-1.5 bg-yellow-50 dark:bg-yellow-900/20 border-b text-xs text-yellow-700 dark:text-yellow-400 flex-shrink-0">
-          Results limited to 1,000 rows. Total rows affected: {result.rowCount}
+          {isSql
+            ? `Results limited to 1,000 rows. Total rows affected: ${result.rowCount}`
+            : // The read stops at the limit, so the full count is not known.
+              `Showing the first ${result.rows.length.toLocaleString()} documents. Add a filter or .limit() to narrow the result.`}
         </div>
       )}
       <div ref={scrollRef} className="overflow-auto flex-1">
@@ -347,13 +371,14 @@ export default function ResultsTable({
                     {virtualItems.map((vRow) => {
                       const rowIdx = vRow.index;
                       const row = localRows[rowIdx];
-                      const editable = canEdit(row);
+                      const rowEditable = canEdit(row, rowIdx);
                       return (
                         <tr
                           key={rowIdx}
                           className="border-b hover:bg-zinc-50 dark:hover:bg-zinc-800/50 transition-colors"
                         >
                           {result.columns.map((col) => {
+                            const editable = rowEditable && canEditColumn(col.name);
                             const original = row[col.name];
                             const display = displayValue(original);
                             const pendingVal = edits.get(rowIdx)?.get(col.name);

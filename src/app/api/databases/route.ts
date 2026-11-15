@@ -3,7 +3,12 @@ import { z } from "zod";
 import { getDriver } from "@/lib/db/registry";
 import {
   connectionFieldsSchema,
+  CONNECTION_STRING_INVALID,
+  CREDENTIALS_REQUIRED,
+  SERVER_REQUIRED,
   hasRequiredCredentials,
+  hasServer,
+  isConnectionStringValid,
   isAuthModeSupported,
   toConnectInput,
 } from "@/lib/connection-schema";
@@ -12,9 +17,10 @@ const schema = connectionFieldsSchema.extend({
   // Optional starting database. Contained users (common on Azure SQL) exist
   // only in their own database and cannot log in to the bootstrap database.
   database: z.string().trim().optional(),
-}).refine(hasRequiredCredentials, {
-  message: "Username and password are required for SQL authentication",
-});
+})
+  .refine(hasServer, { message: SERVER_REQUIRED })
+  .refine(isConnectionStringValid, { message: CONNECTION_STRING_INVALID })
+  .refine(hasRequiredCredentials, { message: CREDENTIALS_REQUIRED });
 
 export async function POST(req: NextRequest) {
   try {

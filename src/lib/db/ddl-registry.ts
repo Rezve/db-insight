@@ -5,6 +5,8 @@ import { mysqlDdl } from "./drivers/mysql/ddl";
 import { quoteId as quoteSqlServer, previewQuery as previewSqlServer } from "./drivers/sqlserver/queries";
 import { quoteId as quotePostgres, previewQuery as previewPostgres } from "./drivers/postgres/queries";
 import { quoteId as quoteMySql, previewQuery as previewMySql } from "./drivers/mysql/queries";
+import { mongoDdl } from "./drivers/mongodb/ddl";
+import { quoteId as quoteMongo, previewQuery as previewMongo } from "./drivers/mongodb/queries";
 
 /**
  * DDL generation and identifier quoting, separated from `registry.ts` so the
@@ -19,12 +21,16 @@ const DDL_BY_ENGINE: Record<DbEngine, DdlBuilders> = {
   sqlserver: sqlServerDdl,
   postgres: postgresDdl,
   mysql: mysqlDdl,
+  mongodb: mongoDdl,
+  documentdb: mongoDdl,
 };
 
 const QUOTE_BY_ENGINE: Record<DbEngine, (name: string) => string> = {
   sqlserver: quoteSqlServer,
   postgres: quotePostgres,
   mysql: quoteMySql,
+  mongodb: quoteMongo,
+  documentdb: quoteMongo,
 };
 
 export type PreviewQuery = (schema: string, table: string, limit: number) => string;
@@ -33,6 +39,8 @@ const PREVIEW_BY_ENGINE: Record<DbEngine, PreviewQuery> = {
   sqlserver: previewSqlServer,
   postgres: previewPostgres,
   mysql: previewMySql,
+  mongodb: previewMongo,
+  documentdb: previewMongo,
 };
 
 export function getPreviewQuery(engine: DbEngine): PreviewQuery {

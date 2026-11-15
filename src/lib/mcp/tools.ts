@@ -2,10 +2,12 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { getOrCreatePool } from "@/lib/session-store";
 import { getSessionDriver, runIntrospection } from "@/lib/db";
+import type { DriverCapabilities } from "@/lib/db/types";
 import { addMcpAudit } from "@/lib/editor-db";
 import { assertReadOnly, ReadOnlyViolation } from "./guard";
 import { requestApproval } from "./approvals";
 import { getMcpState } from "./state";
+import { splitTableRef } from "@/lib/table-ref";
 
 const DEFAULT_MAX_ROWS = 200;
 const HARD_MAX_ROWS = 1000;
@@ -32,10 +34,16 @@ const ok = (value: unknown): ToolResult => ({ content: [{ type: "text", text: to
 const fail = (message: string): ToolResult => ({ content: [{ type: "text", text: message }], isError: true });
 
 function splitTable(sessionId: string, table: string): [string, string] {
-  const dot = table.indexOf(".");
-  if (dot > 0) return [table.slice(0, dot), table.slice(dot + 1)];
-  const def = getSessionDriver(sessionId).defaultSchema;
-  if (def) return [def, table];
+  const driver = getSessionDriver(sessionId);
+  // Engines whose table names are plain collection names take the name as-is:
+  // a collection may itself contain dots, and the database is fixed by the session.
+  if (driver.capabilities.queryLanguage !== "sql") {
+    const database = getMcpState(sessionId)?.databaseName ?? "";
+    const prefix = `${database}.`;
+    return [database, database && table.startsWith(prefix) ? table.slice(prefix.length) : table];
+  }
+  if (table.indexOf(".") > 0) return splitTableRef(table);
+  if (driver.defaultSchema) return [driver.defaultSchema, table];
   throw new Error('Table must be given as "schema.name".');
 }
 
@@ -79,7 +87,18 @@ async function audited(
 
 /** Validates read-only, then waits for user approval when the session requires it. */
 async function guardAndApprove(ctx: Ctx, tool: string, sql: string): Promise<"denied" | "timeout" | null> {
-  assertReadOnly(getSessionDriver(ctx.sessionId).engine, sql);
+  const driver = getSessionDriver(ctx.sessionId);
+  if (driver.assertReadOnly) {
+    // Non-SQL engines validate their own query language. Re-thrown as a
+    // ReadOnlyViolation so the audit log records the call as "blocked".
+    try {
+      driver.assertReadOnly(sql);
+    } catch (err) {
+      throw new ReadOnlyViolation(err instanceof Error ? err.message : "Query rejected.");
+    }
+  } else {
+    assertReadOnly(driver.engine, sql);
+  }
   const state = getMcpState(ctx.sessionId);
   if (!state?.requireApproval || state.allowedForSession) return null;
   const decision = await requestApproval(ctx.sessionId, { tool, sql, client: ctx.client });
@@ -89,12 +108,34 @@ async function guardAndApprove(ctx: Ctx, tool: string, sql: string): Promise<"de
 export function createMcpServer(ctx: Ctx): McpServer {
   const server = new McpServer({ name: "db-insight", version: "1.0.0" });
   const introspection = () => getSessionDriver(ctx.sessionId).introspection;
-  const table = z.string().describe('Table as "schema.name" (e.g. "dbo.Orders")');
   const readOnly = { readOnlyHint: true, destructiveHint: false, openWorldHint: false };
+
+  // The server is built per request for one session, so tool names and
+  // descriptions can describe the engine actually connected. A session that
+  // has gone away still gets the SQL wording; every tool then fails in `audited`.
+  let caps: DriverCapabilities | null = null;
+  try {
+    caps = getSessionDriver(ctx.sessionId).capabilities;
+  } catch {
+    caps = null;
+  }
+  const isMongo = caps?.queryLanguage === "mongo-shell";
+  const table = z
+    .string()
+    .describe(
+      isMongo
+        ? 'Collection name (e.g. "orders"), as returned by list_tables'
+        : 'Table as "schema.name" (e.g. "dbo.Orders")'
+    );
 
   server.registerTool(
     "list_tables",
-    { description: "List all tables and views in the connected database.", annotations: readOnly },
+    {
+      description: isMongo
+        ? "List all collections and views in the connected database."
+        : "List all tables and views in the connected database.",
+      annotations: readOnly,
+    },
     () =>
       audited(ctx, "list_tables", "", async () => {
         const rows = await runIntrospection(ctx.sessionId, introspection().listTables());
@@ -105,29 +146,40 @@ export function createMcpServer(ctx: Ctx): McpServer {
   server.registerTool(
     "get_schema",
     {
-      description:
-        "Get columns and foreign keys for all tables, or just one table. Includes stored procedure and function names.",
+      description: isMongo
+        ? "Get the fields of all collections, or just one. MongoDB has no declared schema: fields and types are " +
+          "INFERRED from a sample of documents, so rare fields may be missing and a field may hold several types. " +
+          "Nested fields are listed by dotted path."
+        : "Get columns and foreign keys for all tables, or just one table. Includes stored procedure and function names.",
       inputSchema: { table: table.optional() },
       annotations: readOnly,
     },
     ({ table: t }) =>
       audited(ctx, "get_schema", t ?? "", async () => {
         const i = introspection();
+        const only = t ? splitTable(ctx.sessionId, t) : null;
         const [cols, fks, routines] = await Promise.all([
-          runIntrospection<Record<string, unknown>>(ctx.sessionId, i.schemaColumns()),
+          runIntrospection<Record<string, unknown>>(
+            ctx.sessionId,
+            i.schemaColumns(only ? { schema: only[0], table: only[1] } : undefined)
+          ),
           runIntrospection<Record<string, unknown>>(ctx.sessionId, i.schemaForeignKeys()),
           runIntrospection(ctx.sessionId, i.schemaRoutines()),
         ]);
         let filter = (_r: Record<string, unknown>) => true;
         let fkFilter = filter;
-        if (t) {
-          const [schema, name] = splitTable(ctx.sessionId, t);
+        if (only) {
+          const [schema, name] = only;
           filter = (r) => r.tableSchema === schema && r.tableName === name;
           fkFilter = (r) => r.sourceSchema === schema && r.sourceTable === name;
         }
         const columns = cols.filter(filter);
         return {
-          result: ok({ columns, foreignKeys: fks.filter(fkFilter), routines: t ? undefined : routines }),
+          result: ok(
+            caps?.inferredSchema
+              ? { inferred: true, note: "Inferred from sampled documents; not a guaranteed schema.", fields: columns }
+              : { columns, foreignKeys: fks.filter(fkFilter), routines: t ? undefined : routines }
+          ),
           rowCount: columns.length,
         };
       })
@@ -136,8 +188,9 @@ export function createMcpServer(ctx: Ctx): McpServer {
   server.registerTool(
     "get_table_details",
     {
-      description:
-        "Detailed column info (types, nullability, defaults, keys), foreign keys, approximate row count and size for one table.",
+      description: isMongo
+        ? "Fields inferred from sampled documents (types seen, how often each is present), approximate document count and size for one collection."
+        : "Detailed column info (types, nullability, defaults, keys), foreign keys, approximate row count and size for one table.",
       inputSchema: { table },
       annotations: readOnly,
     },
@@ -195,11 +248,12 @@ export function createMcpServer(ctx: Ctx): McpServer {
       })
   );
 
-  server.registerTool(
+  if (caps?.indexUsageStats ?? true) server.registerTool(
     "get_index_usage",
     {
-      description:
-        "Index usage statistics for a table (seeks, scans, lookups, updates). May be empty if the login lacks permission to read server statistics.",
+      description: isMongo
+        ? "Index usage for a collection: operations that used each index since the server started, reported as userScans. Counted per server node."
+        : "Index usage statistics for a table (seeks, scans, lookups, updates). May be empty if the login lacks permission to read server statistics.",
       inputSchema: { table },
       annotations: readOnly,
     },
@@ -211,7 +265,9 @@ export function createMcpServer(ctx: Ctx): McpServer {
       })
   );
 
-  server.registerTool(
+  // Registered for every SQL engine (it reports `unsupported` where the
+  // advisor is missing, as before); left out entirely where it can never apply.
+  if (!isMongo) server.registerTool(
     "get_missing_indexes",
     {
       description: "Engine-suggested missing indexes for a table (SQL Server only; empty elsewhere).",
@@ -273,7 +329,7 @@ export function createMcpServer(ctx: Ctx): McpServer {
       })
   );
 
-  server.registerTool(
+  if (caps?.storedProcedures ?? true) server.registerTool(
     "get_stored_procedure_definition",
     {
       description: "Source definition of a stored procedure or function (read-only; it cannot be executed).",
@@ -295,11 +351,20 @@ export function createMcpServer(ctx: Ctx): McpServer {
     "run_query",
     {
       description:
-        "Run a single read-only SELECT (or WITH ... SELECT) query and return the rows. Writes, DDL, multiple statements, and SELECT INTO are rejected. " +
+        (isMongo
+          ? "Run a single read-only MongoDB query in mongosh shell syntax and return the documents. " +
+            'Allowed: db.<collection>.find(filter, projection) with .sort()/.limit()/.skip(), .findOne(), .aggregate([...]), ' +
+            ".countDocuments(), .estimatedDocumentCount(), .distinct(field, filter), .getIndexes(). " +
+            'Use db.getCollection("name") for names that are not plain identifiers. ' +
+            'Values may use ObjectId("..."), ISODate("..."), NumberLong("..."), NumberDecimal("...") and /regex/. ' +
+            "No JavaScript is evaluated: no variables, functions or operators. Writes, $out, $merge, $where, $function and multiple statements are rejected. "
+          : "Run a single read-only SELECT (or WITH ... SELECT) query and return the rows. Writes, DDL, multiple statements, and SELECT INTO are rejected. ") +
         "The user may have to approve each query in the DB Insight app before it runs. " +
         `Results are capped at ${HARD_MAX_ROWS} rows (default ${DEFAULT_MAX_ROWS}) and a ${QUERY_TIMEOUT_MS / 1000}s timeout applies.`,
       inputSchema: {
-        sql: z.string().describe("A single SELECT statement"),
+        sql: z
+          .string()
+          .describe(isMongo ? "A single read-only mongosh statement, e.g. db.orders.find({status: \"paid\"}).limit(20)" : "A single SELECT statement"),
         max_rows: z.number().int().min(1).max(HARD_MAX_ROWS).optional(),
       },
       annotations: readOnly,
@@ -316,7 +381,10 @@ export function createMcpServer(ctx: Ctx): McpServer {
         const limit = max_rows ?? DEFAULT_MAX_ROWS;
         const driver = getSessionDriver(ctx.sessionId);
         const pool = await getOrCreatePool(ctx.sessionId);
-        const result = await driver.readOnlyQuery(pool, sql, { timeoutMs: QUERY_TIMEOUT_MS });
+        const result = await driver.readOnlyQuery(pool, sql, {
+          timeoutMs: QUERY_TIMEOUT_MS,
+          maxRows: limit + 1,
+        });
         const truncated = result.rows.length > limit;
         const rows = truncated ? result.rows.slice(0, limit) : result.rows;
         return {
@@ -327,11 +395,12 @@ export function createMcpServer(ctx: Ctx): McpServer {
       })
   );
 
-  server.registerTool(
+  if (caps?.queryPlan ?? true) server.registerTool(
     "explain_query",
     {
-      description:
-        "Get the estimated execution plan for a read-only SELECT without running it. Subject to the same read-only rules and user approval as run_query.",
+      description: isMongo
+        ? "Get the query planner's plan (winning plan, index used) for a read-only mongosh statement without running it. Subject to the same read-only rules and user approval as run_query."
+        : "Get the estimated execution plan for a read-only SELECT without running it. Subject to the same read-only rules and user approval as run_query.",
       inputSchema: { sql: z.string() },
       annotations: readOnly,
     },
@@ -349,7 +418,9 @@ export function createMcpServer(ctx: Ctx): McpServer {
         const plan = await driver.explain(pool, sql, "estimated");
         if (!plan.planXml && !plan.planText) {
           throw new Error(
-            "The database returned no execution plan. Check that the login has SHOWPLAN permission and that the statement is a valid SELECT."
+            isMongo
+              ? "The database returned no plan. Only find, aggregate, count and distinct can be explained."
+              : "The database returned no execution plan. Check that the login has SHOWPLAN permission and that the statement is a valid SELECT."
           );
         }
         return { result: ok(plan), outcome: "approved" };

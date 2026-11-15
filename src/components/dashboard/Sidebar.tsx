@@ -41,12 +41,18 @@ export default function Sidebar({ tables, storedProcedures, triggers }: SidebarP
   const [procedureSearch, setProcedureSearch] = useState("");
   const [triggerSearch, setTriggerSearch] = useState("");
 
+  // What the engine calls a table.
+  const tableNoun = capabilities.queryLanguage === "sql" ? "Tables" : "Collections";
   const baseTables = useMemo(() => tables.filter((t) => t.type !== "VIEW"), [tables]);
   const views = useMemo(() => tables.filter((t) => t.type === "VIEW"), [tables]);
 
   const navLinks = [
     { href: "/dashboard", label: "Overview", icon: LayoutDashboard },
-    { href: "/dashboard/editor", label: "SQL Editor", icon: Code2 },
+    {
+      href: "/dashboard/editor",
+      label: capabilities.queryLanguage === "sql" ? "SQL Editor" : "Query Editor",
+      icon: Code2,
+    },
     { href: "/dashboard/history", label: "History", icon: History },
     { href: "/dashboard/settings", label: "Settings", icon: Settings },
   ];
@@ -165,7 +171,7 @@ export default function Sidebar({ tables, storedProcedures, triggers }: SidebarP
                   activeSection === "tables" && "rotate-180",
                 )}
               />
-              Tables ({baseTables.length})
+              {tableNoun} ({baseTables.length})
             </button>
             {activeSection === "tables" && (
               <>
@@ -174,7 +180,7 @@ export default function Sidebar({ tables, storedProcedures, triggers }: SidebarP
                   <input
                     value={tableSearch}
                     onChange={(e) => setTableSearch(e.target.value)}
-                    placeholder="Filter tables…"
+                    placeholder={`Filter ${tableNoun.toLowerCase()}…`}
                     className="w-full pl-6 pr-5 py-1 text-xs rounded-md bg-zinc-100 dark:bg-zinc-800 border-0 outline-none focus:ring-1 focus:ring-primary/50 placeholder:text-muted-foreground"
                   />
                   {tableSearch && (
@@ -219,7 +225,9 @@ export default function Sidebar({ tables, storedProcedures, triggers }: SidebarP
                     </div>
                     ))}
                     {filteredTables.length === 0 && (
-                      <p className="px-2 py-2 text-xs text-muted-foreground">No tables found.</p>
+                      <p className="px-2 py-2 text-xs text-muted-foreground">
+                        No {tableNoun.toLowerCase()} found.
+                      </p>
                     )}
                   </nav>
                 </ScrollArea>
@@ -228,6 +236,7 @@ export default function Sidebar({ tables, storedProcedures, triggers }: SidebarP
           </div>
 
           {/* Views */}
+          {capabilities.views && (
           <div className={cn("flex flex-col px-3", activeSection === "views" && "flex-1 min-h-0")}>
             <button
               onClick={toggleViews}
@@ -300,8 +309,10 @@ export default function Sidebar({ tables, storedProcedures, triggers }: SidebarP
               </>
             )}
           </div>
+          )}
 
           {/* Stored Procedures */}
+          {capabilities.storedProcedures && (
           <div className={cn("flex flex-col px-3", activeSection === "procedures" && "flex-1 min-h-0")}>
             <button
               onClick={toggleProcedures}
@@ -365,8 +376,10 @@ export default function Sidebar({ tables, storedProcedures, triggers }: SidebarP
               </>
             )}
           </div>
+          )}
 
           {/* Triggers — collected from every table, shown as table.trigger */}
+          {capabilities.triggers && (
           <div className={cn("flex flex-col px-3", activeSection === "triggers" && "flex-1 min-h-0")}>
             <button
               onClick={toggleTriggers}
@@ -440,6 +453,7 @@ export default function Sidebar({ tables, storedProcedures, triggers }: SidebarP
               </>
             )}
           </div>
+          )}
 
         </div>
       )}

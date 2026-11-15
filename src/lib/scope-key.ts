@@ -16,3 +16,20 @@ export function scopeKey(engine: DbEngine | undefined, serverName: string): stri
   if (!engine || engine === "sqlserver") return serverName;
   return `${engine}:${serverName}`;
 }
+
+/** Engines whose MCP rows were written under the bare server name. */
+const MCP_UNSCOPED: ReadonlySet<string> = new Set(["sqlserver", "postgres", "mysql"]);
+
+/**
+ * Server key for MCP preferences, tokens and the audit log.
+ *
+ * Those tables predate engine scoping and are keyed on the bare server name.
+ * Engines added since are prefixed so a MongoDB database does not share a
+ * token with a same-named database on the same host. The three original
+ * engines keep the bare name: re-keying them would orphan their saved tokens
+ * and force every MCP client to be reconfigured.
+ */
+export function mcpScopeKey(engine: DbEngine | undefined, serverName: string): string {
+  if (!engine || MCP_UNSCOPED.has(engine)) return serverName;
+  return `${engine}:${serverName}`;
+}

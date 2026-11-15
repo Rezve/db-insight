@@ -1,3 +1,4 @@
+import { splitTableRef } from "@/lib/table-ref";
 import { NextRequest, NextResponse } from "next/server";
 import { getSession } from "@/lib/session";
 import { getSessionDriver, runIntrospection } from "@/lib/db";
@@ -16,7 +17,7 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({ error: "table parameter required (schema.name)" }, { status: 400 });
     }
 
-    const [schema, tableName] = table.split(".", 2);
+    const [schema, tableName] = splitTableRef(table);
 
     const driver = getSessionDriver(session.sessionId);
 

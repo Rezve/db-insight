@@ -79,7 +79,9 @@ export async function POST(req: NextRequest) {
     }
 
     try {
-      const result = await driver.query(pool, sql);
+      // One row beyond the cap is enough to know the result was truncated.
+      // Drivers that can push the limit to the server use it; the rest ignore it.
+      const result = await driver.query(pool, sql, undefined, { maxRows: maxRows + 1 });
       const executionMs = Date.now() - start;
 
       const isActualPlan = planMode === "actual";
@@ -133,6 +135,14 @@ export async function POST(req: NextRequest) {
         statistics: result.messages,
         planXml,
         planText,
+        ...(result.editTarget
+          ? {
+              editTarget: {
+                ...result.editTarget,
+                rowKeys: result.editTarget.rowKeys.slice(0, rows.length),
+              },
+            }
+          : {}),
       });
     } catch (queryErr) {
       const durationMs = Date.now() - start;

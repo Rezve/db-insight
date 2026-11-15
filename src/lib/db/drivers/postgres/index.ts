@@ -119,6 +119,17 @@ export const postgresDriver: DbDriver = {
     // A Postgres connection is bound to one database for its lifetime.
     databasePinnedToConnection: true,
     queryPlan: "explain-text",
+    queryLanguage: "sql",
+    views: true,
+    triggers: true,
+    foreignKeys: true,
+    columnDdl: true,
+    indexManagement: true,
+    indexMaintenance: true,
+    ddlPreview: true,
+    inferredSchema: false,
+    columnDistribution: true,
+    inlineEdit: true,
   },
 
   buildConfig,

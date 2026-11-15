@@ -23,6 +23,7 @@ import type {
   PrimaryKeyDetail,
 } from "@/types/analysis";
 import { useEngine } from "@/contexts/engine-context";
+import { splitTableRef } from "@/lib/table-ref";
 import EditColumnModal from "./modify/EditColumnModal";
 import EditIndexModal from "./modify/EditIndexModal";
 import EditKeyModal from "./modify/EditKeyModal";
@@ -35,12 +36,10 @@ interface TableModifierProps {
 }
 
 export default function TableModifier({ tableName }: TableModifierProps) {
-  const { ddl, defaultSchema } = useEngine();
+  const { ddl, defaultSchema, capabilities } = useEngine();
   const { enabled, refreshCount, invalidate } = useSessionCacheContext();
 
-  const [schema, tableOnly] = tableName.includes(".")
-    ? tableName.split(".", 2)
-    : [defaultSchema, tableName];
+  const [schema, tableOnly] = splitTableRef(tableName, defaultSchema);
 
   const [columns, setColumns] = useState<TableColumnDetail[]>([]);
   const [indexes, setIndexes] = useState<IndexInfo[]>([]);
@@ -142,6 +141,7 @@ export default function TableModifier({ tableName }: TableModifierProps) {
   return (
     <div className="space-y-3">
       {/* Columns section */}
+      {capabilities.columnDdl && (
       <Card className="gap-0 py-0">
         <CardHeader
           className="py-3 px-4 cursor-pointer select-none"
@@ -224,8 +224,10 @@ export default function TableModifier({ tableName }: TableModifierProps) {
           </CardContent>
         )}
       </Card>
+      )}
 
       {/* Primary Key section */}
+      {capabilities.columnDdl && (
       <Card className="gap-0 py-0">
         <CardHeader
           className="py-3 px-4 cursor-pointer select-none"
@@ -273,8 +275,10 @@ export default function TableModifier({ tableName }: TableModifierProps) {
           </CardContent>
         )}
       </Card>
+      )}
 
       {/* Indexes section */}
+      {capabilities.indexManagement && (
       <Card className="gap-0 py-0">
         <CardHeader
           className="py-3 px-4 cursor-pointer select-none"
@@ -343,8 +347,10 @@ export default function TableModifier({ tableName }: TableModifierProps) {
           </CardContent>
         )}
       </Card>
+      )}
 
       {/* Foreign Keys section */}
+      {capabilities.foreignKeys && (
       <Card className="gap-0 py-0">
         <CardHeader
           className="py-3 px-4 cursor-pointer select-none"
@@ -398,6 +404,7 @@ export default function TableModifier({ tableName }: TableModifierProps) {
           </CardContent>
         )}
       </Card>
+      )}
 
       {/* Modals */}
       {selectedColumn && getExtended(selectedColumn.columnName) && (

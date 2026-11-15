@@ -55,6 +55,9 @@ export async function POST() {
       (async () => {
         try {
           await runCommand("git", ["pull"], "git pull");
+          // A release may add or upgrade dependencies; building without
+          // installing them would fail and leave the app on a half-updated tree.
+          await runCommand("npm", ["install", "--no-audit", "--no-fund"], "npm install");
           await runCommand("npm", ["run", "build"], "npm run build");
           send({ type: "complete" });
         } catch (err) {

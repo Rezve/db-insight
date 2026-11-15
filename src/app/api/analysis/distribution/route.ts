@@ -1,6 +1,7 @@
+import { splitTableRef } from "@/lib/table-ref";
 import { NextRequest, NextResponse } from "next/server";
 import { getSession } from "@/lib/session";
-import { executeQuery, getSessionDriver, runIntrospection } from "@/lib/db";
+import { getSessionDriver, runIntrospection, runPrepared } from "@/lib/db";
 import type { SampleSize, ColumnStat, TopValue } from "@/types/analysis";
 
 const TOP_VALUE_LIMIT = 20;
@@ -21,7 +22,7 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: "table parameter required (schema.name)" }, { status: 400 });
   }
 
-  const [schema, tableName] = table.split(".", 2);
+  const [schema, tableName] = splitTableRef(table);
 
   // Get columns for this table (pre-flight — needed to know totalColumns before stream starts)
   let tableColumns: Array<{
@@ -43,7 +44,7 @@ export async function GET(req: NextRequest) {
       dataType: string;
       isNullable: string;
       maxLength: number | null;
-    }>(sessionId, driver.introspection.schemaColumns());
+    }>(sessionId, driver.introspection.schemaColumns({ schema, table: tableName }));
 
     tableColumns = colRows.filter(
       (r) => r.tableSchema === schema && r.tableName === tableName
@@ -76,7 +77,7 @@ export async function GET(req: NextRequest) {
         const dist = driver.introspection.distribution;
         const sampleClause = dist.sampleClause(schema, tableName, sampleSize);
 
-        const countRows = await executeQuery<{ cnt: number }>(
+        const countRows = await runPrepared<{ cnt: number }>(
           sessionId,
           dist.rowCount(sampleClause)
         );
@@ -103,7 +104,7 @@ export async function GET(req: NextRequest) {
           // Base stats: null count, distinct count
           const baseQuery = dist.baseStats(colQ, sampleClause, isNumeric);
 
-          const baseRows = await executeQuery<{
+          const baseRows = await runPrepared<{
             totalRows: number;
             nonNullCount: number;
             nullCount: number;
@@ -128,7 +129,7 @@ export async function GET(req: NextRequest) {
               TOP_VALUE_LIMIT
             );
             try {
-              const topRows = await executeQuery<{ value: string; count: number; percentage: number }>(
+              const topRows = await runPrepared<{ value: string; count: number; percentage: number }>(
                 sessionId,
                 topQuery
               );
