@@ -42,6 +42,14 @@ export default function TableAnalysisPage({ params }: PageProps) {
   const defaultTab = searchParams.get("tab") ?? "overview";
 
   const [activeTab, setActiveTab] = useState(defaultTab);
+
+  // Follow `?tab=` when it changes on this same page (e.g. the global search
+  // jumping from a column to an index of the table already open).
+  const [prevTabParam, setPrevTabParam] = useState(defaultTab);
+  if (defaultTab !== prevTabParam) {
+    setPrevTabParam(defaultTab);
+    setActiveTab(defaultTab);
+  }
   const [sampleSize, setSampleSize] = useState<SampleSize>("small");
   const [pendingSampleSize, setPendingSampleSize] = useState<SampleSize | null>(null);
   const [rowCount, setRowCount] = useState<number | null>(null);

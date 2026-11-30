@@ -495,8 +495,37 @@ export function previewQuery(schema: string, tableName: string, limit: number): 
   return `SELECT TOP ${limit} * FROM ${quoteId(schema)}.${quoteId(tableName)}`;
 }
 
+const SQL_LIST_INDEXES = `
+SELECT
+    s.name AS [schema],
+    t.name AS [tableName],
+    i.name AS [indexName]
+FROM sys.indexes i
+INNER JOIN sys.tables  t ON i.object_id = t.object_id
+INNER JOIN sys.schemas s ON t.schema_id = s.schema_id
+WHERE i.name IS NOT NULL AND t.is_ms_shipped = 0
+ORDER BY s.name, t.name, i.name
+`;
+
+const SQL_LIST_CONSTRAINTS = `
+SELECT
+    tc.TABLE_SCHEMA    AS [schema],
+    tc.TABLE_NAME      AS [tableName],
+    tc.CONSTRAINT_NAME AS [constraintName],
+    tc.CONSTRAINT_TYPE AS [constraintType],
+    kcu.COLUMN_NAME    AS [columnName]
+FROM INFORMATION_SCHEMA.TABLE_CONSTRAINTS tc
+LEFT JOIN INFORMATION_SCHEMA.KEY_COLUMN_USAGE kcu
+    ON  kcu.CONSTRAINT_SCHEMA = tc.CONSTRAINT_SCHEMA
+    AND kcu.CONSTRAINT_NAME   = tc.CONSTRAINT_NAME
+    AND kcu.ORDINAL_POSITION  = 1
+ORDER BY tc.TABLE_SCHEMA, tc.TABLE_NAME, tc.CONSTRAINT_NAME
+`;
+
 export const sqlServerIntrospection: IntrospectionQueries = {
   listTables: () => q(SQL_LIST_TABLES),
+  listIndexes: () => q(SQL_LIST_INDEXES),
+  listConstraints: () => q(SQL_LIST_CONSTRAINTS),
   listStoredProcedures: () => q(SQL_LIST_STORED_PROCEDURES),
   schemaColumns: () => q(SQL_SCHEMA_COLUMNS),
   schemaRoutines: () => q(SQL_SCHEMA_ROUTINES),

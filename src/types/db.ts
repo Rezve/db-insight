@@ -36,6 +36,24 @@ export interface TriggerInfo {
   name: string;
 }
 
+/** A named index anywhere in the database, for global search. */
+export interface SearchIndex {
+  schema: string;
+  tableName: string;
+  indexName: string;
+}
+
+/** A named table constraint anywhere in the database, for global search. */
+export interface SearchConstraint {
+  schema: string;
+  tableName: string;
+  constraintName: string;
+  /** `PRIMARY KEY`, `UNIQUE`, `FOREIGN KEY`, `CHECK` or `EXCLUDE`. */
+  constraintType: string;
+  /** First key column, or null (CHECK constraints). */
+  columnName: string | null;
+}
+
 export interface ColumnInfo {
   name: string;
   dataType: string;

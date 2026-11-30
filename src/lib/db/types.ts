@@ -215,6 +215,16 @@ export interface IntrospectionQueries {
   rowCountFast(schema: string, table: string): PreparedQuery;
   rowCountExact(schema: string, table: string): PreparedQuery;
 
+  /** One `{ schema, tableName, indexName }` row per named index in the database (global search). */
+  listIndexes(): PreparedQuery;
+  /**
+   * One `{ schema, tableName, constraintName, constraintType, columnName }` row
+   * per PK / UNIQUE / FK / CHECK constraint. `constraintType` uses the
+   * INFORMATION_SCHEMA spelling (`PRIMARY KEY`, `FOREIGN KEY`, ...); `columnName`
+   * is the first key column, or null when there is none (CHECK).
+   */
+  listConstraints(): PreparedQuery;
+
   indexInfo(schema: string, table: string): PreparedQuery;
   indexSizes(schema: string, table: string): PreparedQuery;
   indexUsage(schema: string, table: string): PreparedQuery;

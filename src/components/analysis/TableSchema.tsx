@@ -19,6 +19,8 @@ import type { TableColumnDetail, IndexInfo, ExtendedColumnDetail } from "@/types
 import { highlightDDL } from "@/lib/highlight-ddl";
 import { useEngine } from "@/contexts/engine-context";
 import { splitTableRef } from "@/lib/table-ref";
+import { useFocusParam, FOCUS_FLASH_CLASS } from "@/hooks/use-focus-param";
+import { cn } from "@/lib/utils";
 
 interface TableSchemaProps {
   tableName: string;
@@ -98,6 +100,8 @@ export default function TableSchema({ tableName }: TableSchemaProps) {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tableName, enabled, refreshCount]);
 
+  const focusedColumn = useFocusParam("column", !loading && view === "table");
+
   function buildFullDDL() {
     const parts = [ddl.createTable(schemaName, tableOnly, columns, extended)];
     const indexDDL = ddl.indexes(schemaName, tableOnly, indexes);
@@ -172,7 +176,11 @@ export default function TableSchema({ tableName }: TableSchemaProps) {
               {columns.map((col) => {
                 const ext = extended.get(col.columnName);
                 return (
-                  <TableRow key={col.columnName}>
+                  <TableRow
+                    key={col.columnName}
+                    data-focus-key={col.columnName}
+                    className={cn(focusedColumn === col.columnName && FOCUS_FLASH_CLASS)}
+                  >
                     <TableCell className="text-center text-xs tabular-nums text-muted-foreground">
                       {col.ordinal}
                     </TableCell>

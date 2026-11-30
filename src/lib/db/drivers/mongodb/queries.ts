@@ -48,6 +48,8 @@ function typesOf(dataType: string): string[] {
 
 export const mongoIntrospection: IntrospectionQueries = {
   listTables: () => native("listTables"),
+  listIndexes: () => native("listIndexes"),
+  listConstraints: none,
   listStoredProcedures: none,
   schemaColumns: (only) => native("schemaColumns", only ? { collection: only.table } : undefined),
   schemaRoutines: none,

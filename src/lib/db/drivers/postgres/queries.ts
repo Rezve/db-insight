@@ -460,8 +460,45 @@ const DATE_TYPES = new Set([
   "time", "time without time zone", "time with time zone", "interval",
 ]);
 
+const SQL_LIST_INDEXES = `
+SELECT
+    n.nspname  AS "schema",
+    tc.relname AS "tableName",
+    ic.relname AS "indexName"
+FROM pg_index i
+INNER JOIN pg_class     ic ON i.indexrelid = ic.oid
+INNER JOIN pg_class     tc ON i.indrelid   = tc.oid
+INNER JOIN pg_namespace n  ON tc.relnamespace = n.oid
+WHERE tc.relkind IN ('r', 'p') AND ${USER_SCHEMAS}
+ORDER BY 1, 2, 3
+`;
+
+/** NOT NULL constraints (contype 'n', Postgres 18+) are column properties, not named objects worth searching. */
+const SQL_LIST_CONSTRAINTS = `
+SELECT
+    n.nspname AS "schema",
+    t.relname AS "tableName",
+    c.conname AS "constraintName",
+    CASE c.contype
+        WHEN 'p' THEN 'PRIMARY KEY'
+        WHEN 'u' THEN 'UNIQUE'
+        WHEN 'f' THEN 'FOREIGN KEY'
+        WHEN 'c' THEN 'CHECK'
+        ELSE 'EXCLUDE'
+    END       AS "constraintType",
+    a.attname AS "columnName"
+FROM pg_constraint c
+INNER JOIN pg_class     t ON c.conrelid = t.oid
+INNER JOIN pg_namespace n ON t.relnamespace = n.oid
+LEFT  JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = c.conkey[1]
+WHERE c.contype IN ('p', 'u', 'f', 'c', 'x') AND ${USER_SCHEMAS}
+ORDER BY 1, 2, 3
+`;
+
 export const postgresIntrospection: IntrospectionQueries = {
   listTables: () => q(SQL_LIST_TABLES),
+  listIndexes: () => q(SQL_LIST_INDEXES),
+  listConstraints: () => q(SQL_LIST_CONSTRAINTS),
   listStoredProcedures: () => q(SQL_LIST_STORED_PROCEDURES),
   schemaColumns: () => q(SQL_SCHEMA_COLUMNS),
   schemaRoutines: () => q(SQL_SCHEMA_ROUTINES),

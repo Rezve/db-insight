@@ -13,6 +13,8 @@ import McpStatus from "@/components/dashboard/McpStatus";
 interface HeaderProps {
   serverName: string;
   databaseName: string;
+  /** Global search trigger, streamed in once the object lists are loaded. */
+  search?: React.ReactNode;
 }
 
 const MAX_SERVER_LABEL = 30;
@@ -30,7 +32,7 @@ function formatServerName(name: string): string {
     : name;
 }
 
-export default function Header({ serverName, databaseName }: HeaderProps) {
+export default function Header({ serverName, databaseName, search }: HeaderProps) {
   const router = useRouter();
   const [disconnecting, setDisconnecting] = useState(false);
   const { enabled, invalidate } = useSessionCacheContext();
@@ -60,6 +62,8 @@ export default function Header({ serverName, databaseName }: HeaderProps) {
           {databaseName}
         </Badge>
       </div>
+      {search && <div className="w-full max-w-sm min-w-0 shrink">{search}</div>}
+      <div className="flex flex-1 items-center justify-end gap-2 min-w-0">
       <McpStatus />
       <UpdateChecker />
       {enabled && (
@@ -87,6 +91,7 @@ export default function Header({ serverName, databaseName }: HeaderProps) {
           <LogOut className="h-3.5 w-3.5" />
         )}
       </Button>
+      </div>
     </header>
   );
 }

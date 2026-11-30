@@ -17,6 +17,8 @@ import {
 } from "@/components/ui/table";
 import type { IndexInfo } from "@/types/analysis";
 import { useEngine } from "@/contexts/engine-context";
+import { useFocusParam, FOCUS_FLASH_CLASS } from "@/hooks/use-focus-param";
+import { cn } from "@/lib/utils";
 
 interface IndexListProps {
   tableName: string;
@@ -77,6 +79,8 @@ export default function IndexList({ tableName }: IndexListProps) {
     });
   }, [indexes, sortKey, sortDir]);
 
+  const focusedIndex = useFocusParam("index", !loading);
+
   if (loading) return <Skeleton className="h-40 w-full" />;
   if (error) return <p className="text-destructive text-sm">{error}</p>;
 
@@ -108,7 +112,11 @@ export default function IndexList({ tableName }: IndexListProps) {
                 .map((c) => c.name);
 
               return (
-                <TableRow key={idx.indexId}>
+                <TableRow
+                  key={idx.indexId}
+                  data-focus-key={idx.indexName}
+                  className={cn(focusedIndex === idx.indexName && FOCUS_FLASH_CLASS)}
+                >
                   <TableCell className="font-mono text-xs font-medium">
                     {idx.indexName}
                   </TableCell>

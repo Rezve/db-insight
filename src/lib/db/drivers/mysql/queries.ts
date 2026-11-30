@@ -385,8 +385,38 @@ const NUMERIC_TYPES = new Set([
 
 const DATE_TYPES = new Set(["date", "datetime", "timestamp", "time", "year"]);
 
+const SQL_LIST_INDEXES = `
+SELECT DISTINCT
+    s.TABLE_SCHEMA AS \`schema\`,
+    s.TABLE_NAME   AS \`tableName\`,
+    s.INDEX_NAME   AS \`indexName\`
+FROM information_schema.STATISTICS s
+WHERE s.TABLE_SCHEMA = DATABASE()
+ORDER BY 1, 2, 3
+`;
+
+/** MySQL constraint names are only unique per table (every PK is \`PRIMARY\`), hence the table join. */
+const SQL_LIST_CONSTRAINTS = `
+SELECT
+    tc.TABLE_SCHEMA    AS \`schema\`,
+    tc.TABLE_NAME      AS \`tableName\`,
+    tc.CONSTRAINT_NAME AS \`constraintName\`,
+    tc.CONSTRAINT_TYPE AS \`constraintType\`,
+    kcu.COLUMN_NAME    AS \`columnName\`
+FROM information_schema.TABLE_CONSTRAINTS tc
+LEFT JOIN information_schema.KEY_COLUMN_USAGE kcu
+    ON  kcu.CONSTRAINT_SCHEMA = tc.CONSTRAINT_SCHEMA
+    AND kcu.CONSTRAINT_NAME   = tc.CONSTRAINT_NAME
+    AND kcu.TABLE_NAME        = tc.TABLE_NAME
+    AND kcu.ORDINAL_POSITION  = 1
+WHERE tc.TABLE_SCHEMA = DATABASE()
+ORDER BY 1, 2, 3
+`;
+
 export const mysqlIntrospection: IntrospectionQueries = {
   listTables: () => q(SQL_LIST_TABLES),
+  listIndexes: () => q(SQL_LIST_INDEXES),
+  listConstraints: () => q(SQL_LIST_CONSTRAINTS),
   listStoredProcedures: () => q(SQL_LIST_STORED_PROCEDURES),
   schemaColumns: () => q(SQL_SCHEMA_COLUMNS),
   schemaRoutines: () => q(SQL_SCHEMA_ROUTINES),

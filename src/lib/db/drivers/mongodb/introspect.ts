@@ -243,6 +243,17 @@ export async function runNative(s: MongoPoolState, native: NativeOp): Promise<Ro
       return [{ rowCount }];
     }
 
+    case "listIndexes":
+      return cached(s, "allIndexes", 30_000, async () => {
+        const collections = await baseCollections(s);
+        const lists = await mapLimit(collections, (c) =>
+          s.db.collection(c.name).listIndexes().toArray().catch((): Document[] => []),
+        );
+        return collections.flatMap((c, i) =>
+          lists[i].map((index) => ({ schema: s.database, tableName: c.name, indexName: index.name })),
+        );
+      });
+
     case "indexInfo": {
       if (await isView(s, collectionArg(args))) return [];
       const indexes = await s.db.collection(collectionArg(args)).listIndexes().toArray();

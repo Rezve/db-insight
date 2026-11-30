@@ -22,6 +22,7 @@ import {
 } from "lucide-react";
 import type { TableInfo, StoredProcedureInfo, TriggerInfo } from "@/types/db";
 import { useEngine } from "@/contexts/engine-context";
+import { tableHref, viewHref, procedureHref, triggerHref } from "@/lib/nav-links";
 
 type Section = "tables" | "views" | "procedures" | "triggers";
 
@@ -202,7 +203,7 @@ export default function Sidebar({ tables, storedProcedures, triggers }: SidebarP
                       </p>
                     )}
                     {schemaTables.map((table) => {
-                      const href = `/dashboard/tables/${encodeURIComponent(table.fullName)}?tab=schema`;
+                      const href = tableHref(table.fullName);
                       const isActive = pathname === href;
                       return (
                         <Link
@@ -279,7 +280,7 @@ export default function Sidebar({ tables, storedProcedures, triggers }: SidebarP
                       </p>
                     )}
                     {schemaViews.map((view) => {
-                      const href = `/dashboard/views/${encodeURIComponent(view.fullName)}`;
+                      const href = viewHref(view.fullName);
                       const isActive = pathname === href;
                       return (
                         <Link
@@ -348,7 +349,7 @@ export default function Sidebar({ tables, storedProcedures, triggers }: SidebarP
                 <ScrollArea className="flex-1 min-h-0">
                   <nav className="space-y-0.5 pr-2">
                     {filteredProcedures.map((sp) => {
-                      const href = `/dashboard/procedures/${encodeURIComponent(sp.fullName)}`;
+                      const href = procedureHref(sp.fullName);
                       const isActive = pathname === href;
                       return (
                         <Link
@@ -467,11 +468,6 @@ function filterByName(items: TableInfo[], search: string): TableInfo[] {
   return items.filter(
     (t) => t.name.toLowerCase().includes(q) || t.schema.toLowerCase().includes(q),
   );
-}
-
-// Schema, table and trigger as separate path segments: names may contain dots.
-function triggerHref(t: TriggerInfo): string {
-  return `/dashboard/triggers/${[t.schema, t.tableName, t.name].map(encodeURIComponent).join("/")}`;
 }
 
 function groupBySchema<T extends { schema: string }>(items: T[]): [string, T[]][] {
