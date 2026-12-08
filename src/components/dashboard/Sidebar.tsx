@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useMemo } from "react";
+import { useState, useMemo, useRef, useEffect } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { ScrollArea } from "@/components/ui/scroll-area";
@@ -35,12 +35,35 @@ interface SidebarProps {
 export default function Sidebar({ tables, storedProcedures, triggers }: SidebarProps) {
   const { capabilities } = useEngine();
   const pathname = usePathname();
-  const [activeSection, setActiveSection] = useState<Section | null>(null);
-  const [isCollapsed, setIsCollapsed] = useState(false);
   const [tableSearch, setTableSearch] = useState("");
   const [viewSearch, setViewSearch] = useState("");
   const [procedureSearch, setProcedureSearch] = useState("");
   const [triggerSearch, setTriggerSearch] = useState("");
+  const [activeSection, setActiveSection] = useState<Section | null>(() => sectionForPath(pathname));
+  const [isCollapsed, setIsCollapsed] = useState(false);
+  const asideRef = useRef<HTMLElement>(null);
+
+  // When the route moves to an object (from this list, global search, or a
+  // link elsewhere), open its section so the selected item stays visible.
+  const [prevPathname, setPrevPathname] = useState(pathname);
+  if (pathname !== prevPathname) {
+    setPrevPathname(pathname);
+    const section = sectionForPath(pathname);
+    if (section && section !== activeSection) {
+      setActiveSection(section);
+      setTableSearch("");
+      setViewSearch("");
+      setProcedureSearch("");
+      setTriggerSearch("");
+    }
+  }
+
+  // Bring the selected item into view after navigation.
+  useEffect(() => {
+    asideRef.current
+      ?.querySelector<HTMLElement>('[aria-current="page"][data-object-link]')
+      ?.scrollIntoView({ block: "nearest" });
+  }, [pathname, activeSection]);
 
   // What the engine calls a table.
   const tableNoun = capabilities.queryLanguage === "sql" ? "Tables" : "Collections";
@@ -106,6 +129,7 @@ export default function Sidebar({ tables, storedProcedures, triggers }: SidebarP
 
   return (
     <aside
+      ref={asideRef}
       className={cn(
         "flex-shrink-0 border-r bg-zinc-50 dark:bg-zinc-900 flex flex-col transition-all duration-200 overflow-hidden",
         isCollapsed ? "w-12" : "w-60",
@@ -204,11 +228,13 @@ export default function Sidebar({ tables, storedProcedures, triggers }: SidebarP
                     )}
                     {schemaTables.map((table) => {
                       const href = tableHref(table.fullName);
-                      const isActive = pathname === href;
+                      const isActive = isActivePath(pathname, href);
                       return (
                         <Link
                           key={table.fullName}
                           href={href}
+                          aria-current={isActive ? "page" : undefined}
+                          data-object-link
                           className={cn(
                             "flex items-center gap-2 rounded-md px-2 py-1.5 text-sm transition-colors min-w-0",
                             isActive
@@ -281,11 +307,13 @@ export default function Sidebar({ tables, storedProcedures, triggers }: SidebarP
                     )}
                     {schemaViews.map((view) => {
                       const href = viewHref(view.fullName);
-                      const isActive = pathname === href;
+                      const isActive = isActivePath(pathname, href);
                       return (
                         <Link
                           key={view.fullName}
                           href={href}
+                          aria-current={isActive ? "page" : undefined}
+                          data-object-link
                           className={cn(
                             "flex items-center gap-2 rounded-md px-2 py-1.5 text-sm transition-colors min-w-0",
                             isActive
@@ -350,11 +378,13 @@ export default function Sidebar({ tables, storedProcedures, triggers }: SidebarP
                   <nav className="space-y-0.5 pr-2">
                     {filteredProcedures.map((sp) => {
                       const href = procedureHref(sp.fullName);
-                      const isActive = pathname === href;
+                      const isActive = isActivePath(pathname, href);
                       return (
                         <Link
                           key={sp.fullName}
                           href={href}
+                          aria-current={isActive ? "page" : undefined}
+                          data-object-link
                           className={cn(
                             "flex items-center gap-2 rounded-md px-2 py-1.5 text-sm transition-colors min-w-0",
                             isActive
@@ -424,12 +454,14 @@ export default function Sidebar({ tables, storedProcedures, triggers }: SidebarP
                     )}
                     {schemaTriggers.map((trigger) => {
                       const href = triggerHref(trigger);
-                      const isActive = pathname === href;
+                      const isActive = isActivePath(pathname, href);
                       const label = `${trigger.tableName}.${trigger.name}`;
                       return (
                         <Link
                           key={href}
                           href={href}
+                          aria-current={isActive ? "page" : undefined}
+                          data-object-link
                           className={cn(
                             "flex items-center gap-2 rounded-md px-2 py-1.5 text-sm transition-colors min-w-0",
                             isActive
@@ -477,4 +509,26 @@ function groupBySchema<T extends { schema: string }>(items: T[]): [string, T[]][
     groups.get(t.schema)!.push(t);
   }
   return Array.from(groups.entries()).sort(([a], [b]) => a.localeCompare(b));
+}
+
+function sectionForPath(pathname: string): Section | null {
+  if (pathname.startsWith("/dashboard/tables/")) return "tables";
+  if (pathname.startsWith("/dashboard/views/")) return "views";
+  if (pathname.startsWith("/dashboard/procedures/")) return "procedures";
+  if (pathname.startsWith("/dashboard/triggers/")) return "triggers";
+  return null;
+}
+
+// Hrefs may carry a query string (tables add ?tab=…) and encode names, while
+// the pathname has neither; compare just the decoded path.
+function isActivePath(pathname: string, href: string): boolean {
+  return safeDecode(href.split("?")[0]) === safeDecode(pathname);
+}
+
+function safeDecode(s: string): string {
+  try {
+    return decodeURIComponent(s);
+  } catch {
+    return s;
+  }
 }
