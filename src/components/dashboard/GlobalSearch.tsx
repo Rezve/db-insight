@@ -606,7 +606,7 @@ export default function GlobalSearch({ tables, storedProcedures, triggers }: Glo
   );
 }
 
-function Highlighted({ text, positions }: { text: string; positions: number[] }) {
+export function Highlighted({ text, positions }: { text: string; positions: number[] }) {
   if (positions.length === 0) return <>{text}</>;
   const marked = new Set(positions);
   const parts: React.ReactNode[] = [];

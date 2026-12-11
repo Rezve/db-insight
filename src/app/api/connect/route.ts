@@ -1,8 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
-import { randomUUID } from "crypto";
-import { getSession } from "@/lib/session";
-import { setCredentials, getOrCreatePool, clearSession } from "@/lib/session-store";
 import { getDriver } from "@/lib/db/registry";
 import { isDbEngine, type DbEngine } from "@/lib/db/types";
 import {
@@ -16,14 +13,12 @@ import {
   isConnectionStringValid,
   resolveServer,
 } from "@/lib/connection-schema";
-import { mcpScopeKey } from "@/lib/scope-key";
 import {
   getConnection,
   decryptPassword,
   findConnectionByCredentials,
-  getMcpPrefs,
 } from "@/lib/editor-db";
-import { enableMcp } from "@/lib/mcp/state";
+import { establishSession } from "@/lib/establish-session";
 
 const connectSchema = z.object({
   connectionId: z.string().uuid().optional(),
@@ -118,47 +113,30 @@ export async function POST(req: NextRequest) {
     }
 
     const database = connectData.database || "";
-    const config = driver.buildConfig(
-      toConnectInput({
-        engine,
-        authMode: connectData.authMode,
-        server,
-        port: connectData.port,
-        username: connectData.username,
-        password: connectData.password,
-        encrypt: connectData.encrypt,
-        trustServerCertificate: connectData.trustServerCertificate,
-        connectionString: connectData.connectionString,
-        tlsCA: connectData.tlsCA,
-      }),
-      database
-    );
-    const sessionId = randomUUID();
-
-    setCredentials(sessionId, { engine, config });
+    const input = toConnectInput({
+      engine,
+      authMode: connectData.authMode,
+      server,
+      port: connectData.port,
+      username: connectData.username,
+      password: connectData.password,
+      encrypt: connectData.encrypt,
+      trustServerCertificate: connectData.trustServerCertificate,
+      connectionString: connectData.connectionString,
+      tlsCA: connectData.tlsCA,
+    });
 
     try {
-      await getOrCreatePool(sessionId);
+      await establishSession({
+        engine,
+        input,
+        database,
+        server,
+        connectionId: parsed.data.connectionId,
+      });
     } catch (err) {
-      await clearSession(sessionId);
       const message = err instanceof Error ? err.message : "Connection failed";
       return NextResponse.json({ success: false, error: message }, { status: 400 });
-    }
-
-    const session = await getSession();
-    session.sessionId = sessionId;
-    session.connectionId = parsed.data.connectionId;
-    session.connected = true;
-    session.engine = engine;
-    session.databaseName = database;
-    session.serverName = server;
-    await session.save();
-
-    // Restore MCP if it was left on the last time this database was used.
-    const mcpServer = mcpScopeKey(engine, server);
-    const mcpPrefs = getMcpPrefs(mcpServer, database);
-    if (mcpPrefs?.enabled) {
-      enableMcp(sessionId, { serverName: mcpServer, databaseName: database, requireApproval: mcpPrefs.requireApproval });
     }
 
     // Check if we should prompt to save this connection

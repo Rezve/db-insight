@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import SqlEditor from "./SqlEditor";
 import type { QueryLogEntry } from "@/types/db";
 import { useEngine } from "@/contexts/engine-context";
+import { BEFORE_SWITCH_EVENT, type BeforeSwitchDetail } from "@/components/dashboard/DatabaseSwitcher";
 
 interface QueryResult {
   columns: { name: string; dataType: string }[];
@@ -47,6 +48,19 @@ interface TabState {
 
 interface PersistedTab { id: string; name: string; sql: string; }
 interface PersistedEditorState { tabs: PersistedTab[]; activeTabId: string; }
+
+/** Persists tab state for the session's current database. Never rejects. */
+function saveEditorState(state: PersistedEditorState): Promise<void> {
+  const body = JSON.stringify(state);
+  return fetch("/api/editor-tabs", {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body,
+    // Survives the page unload that follows a database switch. Browsers reject
+    // keepalive bodies over 64 KiB, so large tab sets use a normal request.
+    keepalive: body.length < 60_000,
+  }).then(() => undefined, () => undefined);
+}
 
 function nextQueryNumber(existingTabs: { name: string }[]): number {
   const used = new Set<number>();
@@ -141,6 +155,9 @@ export default function EditorTabsManager() {
       .catch(() => {});
   }, []);
 
+  // State changed since the last save, waiting on the debounce below.
+  const unsavedRef = useRef<PersistedEditorState | null>(null);
+
   // Save tab state to SQLite on every change (debounced 500ms)
   useEffect(() => {
     if (!loaded) return;
@@ -148,15 +165,29 @@ export default function EditorTabsManager() {
       tabs: tabs.map((t) => ({ id: t.id, name: t.name, sql: t.sql })),
       activeTabId,
     };
+    unsavedRef.current = state;
     const timer = setTimeout(() => {
-      fetch("/api/editor-tabs", {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(state),
-      }).catch(() => {});
+      // Already flushed by a database switch: saving again could file these
+      // tabs under the database being switched to.
+      if (unsavedRef.current !== state) return;
+      unsavedRef.current = null;
+      void saveEditorState(state);
     }, 500);
     return () => clearTimeout(timer);
   }, [tabs, activeTabId, loaded]);
+
+  // Before the database switcher changes the session, save any pending edits
+  // now, so they land under this database rather than being lost or misfiled.
+  useEffect(() => {
+    function onBeforeSwitch(e: Event) {
+      const state = unsavedRef.current;
+      if (!state) return;
+      unsavedRef.current = null;
+      (e as CustomEvent<BeforeSwitchDetail>).detail.waitUntil(saveEditorState(state));
+    }
+    window.addEventListener(BEFORE_SWITCH_EVENT, onBeforeSwitch);
+    return () => window.removeEventListener(BEFORE_SWITCH_EVENT, onBeforeSwitch);
+  }, []);
 
   function updateTab(id: string, updates: Partial<TabState>) {
     setTabs((prev) => prev.map((t) => (t.id === id ? { ...t, ...updates } : t)));

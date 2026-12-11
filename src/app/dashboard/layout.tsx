@@ -3,6 +3,7 @@ import { redirect } from "next/navigation";
 import { getSession } from "@/lib/session";
 import { isSetupComplete } from "@/lib/config";
 import { getDriver } from "@/lib/db/registry";
+import { getConnection } from "@/lib/editor-db";
 import Header from "@/components/dashboard/Header";
 import Sidebar from "@/components/dashboard/Sidebar";
 import SidebarSkeleton from "@/components/dashboard/SidebarSkeleton";
@@ -51,6 +52,10 @@ export default async function DashboardLayout({
     capabilities: driver.capabilities,
   };
 
+  // The saved connection in use (if any) gives the header its name and color.
+  const saved = session.connectionId ? getConnection(session.connectionId) : undefined;
+  const connection = saved ? { id: saved.id, name: saved.name, color: saved.color ?? null } : null;
+
   return (
     <UpdateProvider>
     <SessionCacheProvider>
@@ -61,6 +66,7 @@ export default async function DashboardLayout({
             <Header
               serverName={session.serverName ?? "Unknown server"}
               databaseName={session.databaseName ?? "Unknown database"}
+              connection={connection}
               search={
                 <Suspense fallback={<SearchTrigger disabled />}>
                   <SearchLoader sessionId={session.sessionId} />

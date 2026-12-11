@@ -1,10 +1,16 @@
-import type { DbEngine, PoolHandle } from "@/lib/db/types";
+import type { ConnectInput, DbEngine, PoolHandle } from "@/lib/db/types";
 import { getDriver } from "@/lib/db/registry";
 
 /** What a live session needs in order to reconnect: which engine, and its config. */
 export interface SessionCredentials {
   engine: DbEngine;
   config: unknown;
+  /**
+   * The server-level input `config` was built from. Kept (in memory only, never
+   * sent to the browser) so the session can switch to another database on the
+   * same server without asking for credentials again.
+   */
+  input: ConnectInput;
 }
 
 // Anchored to `global` so Turbopack/webpack HMR module reloads in dev
