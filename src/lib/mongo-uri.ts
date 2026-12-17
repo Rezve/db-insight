@@ -90,6 +90,16 @@ export function formatMongoUri(parts: MongoUriParts, includeCredentials = false)
   return `${parts.scheme}://${auth}${parts.hosts}${path}${parts.query ? `?${parts.query}` : ""}`;
 }
 
+/**
+ * Whether every host is an Azure DocumentDB cluster (formerly Azure Cosmos DB
+ * for MongoDB vCore). Unrelated to Amazon DocumentDB despite the name.
+ */
+export function isAzureDocumentDb(hosts: string): boolean {
+  return hosts
+    .split(",")
+    .every((h) => /\.mongocluster\.cosmos\.azure\.com$/i.test(firstHost(h).host));
+}
+
 /** First host and its port, for prefilling the form's single-host fields. */
 export function firstHost(hosts: string): { host: string; port?: number } {
   const first = hosts.split(",")[0].trim();

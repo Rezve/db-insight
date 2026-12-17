@@ -1,5 +1,5 @@
 import { assertReadOnlyShell } from "@/lib/mongo-shell/guard";
-import { formatMongoUri, parseMongoUri, redactMongoUri, type MongoUriParts } from "@/lib/mongo-uri";
+import { formatMongoUri, isAzureDocumentDb, parseMongoUri, redactMongoUri, type MongoUriParts } from "@/lib/mongo-uri";
 import type { ConnectInput, DbDriver, DriverCapabilities, PoolHandle } from "../../types";
 import { mongoDdl } from "./ddl";
 import { applyGridEdits } from "./edit";
@@ -27,22 +27,34 @@ function buildConfig(flavor: MongoFlavor, input: ConnectInput, database: string)
   if (connectionString) {
     const parsed = parseMongoUri(connectionString);
     if (!parsed) throw new Error("The connection string must start with mongodb:// or mongodb+srv://");
-    if (flavor === "documentdb" && parsed.scheme === "mongodb+srv") {
+    if (flavor === "documentdb" && parsed.scheme === "mongodb+srv" && !isAzureDocumentDb(parsed.hosts)) {
       throw new Error("Amazon DocumentDB does not support mongodb+srv:// connection strings");
     }
     parts = parsed;
   } else {
     const server = input.server.trim();
     if (!server) throw new Error("Server is required");
-    // A single host takes the port field; a host list carries its own ports.
-    const hosts = !server.includes(",") && input.port && !hasPort(server) ? `${server}:${input.port}` : server;
-    parts = { scheme: "mongodb", hosts, query: "" };
+    if (isAzureDocumentDb(server) && !hasPort(server) && (!input.port || input.port === 27017)) {
+      // The cluster name has only an SRV record, which supplies the real host
+      // and port; nothing listens on MongoDB's default port.
+      parts = { scheme: "mongodb+srv", hosts: server, query: "" };
+    } else {
+      // A single host takes the port field; a host list carries its own ports.
+      const hosts = !server.includes(",") && input.port && !hasPort(server) ? `${server}:${input.port}` : server;
+      parts = { scheme: "mongodb", hosts, query: "" };
+    }
   }
+
+  const azure = isAzureDocumentDb(parts.hosts);
+  const hasOption = (name: string) => new RegExp(`(^|&)${name}=`, "i").test(parts.query);
 
   // The form's fields win over credentials embedded in the connection string.
   const fieldUser = input.username?.trim();
   const username = fieldUser || parts.username;
-  const password = fieldUser ? input.password : input.password || parts.password;
+  // The form prefills the username from the string but leaves the password in
+  // it, so the string's password still applies while the username is the same.
+  const sameUser = !fieldUser || fieldUser === parts.username;
+  const password = input.password || (sameUser ? parts.password : undefined);
 
   const options: Record<string, unknown> = {
     appName: "db-insight",
@@ -65,8 +77,14 @@ function buildConfig(flavor: MongoFlavor, input: ConnectInput, database: string)
     options.ca = [ca];
   }
 
-  // DocumentDB does not implement retryable writes; the driver must be told.
-  if (flavor === "documentdb" && !/(^|&)retryWrites=/i.test(parts.query)) {
+  if (azure) {
+    // Azure accepts only TLS connections and SCRAM-SHA-256 passwords.
+    options.tls = true;
+    if (username && !hasOption("authMechanism")) options.authMechanism = "SCRAM-SHA-256";
+  }
+
+  // Neither DocumentDB service wants retryable writes; the driver must be told.
+  if ((flavor === "documentdb" || azure) && !hasOption("retryWrites")) {
     options.retryWrites = false;
   }
 
@@ -75,7 +93,8 @@ function buildConfig(flavor: MongoFlavor, input: ConnectInput, database: string)
     uri: formatMongoUri({ ...parts, username: undefined, password: undefined }),
     options,
     database: database || parts.database || "",
-    flavor,
+    // The "documentdb" flavor is Amazon's dialect; Azure's follows MongoDB.
+    flavor: azure ? "mongodb" : flavor,
   };
 }
 
@@ -202,9 +221,15 @@ export function createMongoDriver(flavor: MongoFlavor): DbDriver {
     async listDatabases(handle) {
       const s = state(handle);
       try {
-        const res = await s.client
-          .db("admin")
-          .command({ listDatabases: 1, nameOnly: true, authorizedDatabases: true });
+        const admin = s.client.db("admin");
+        const res = await admin
+          .command({ listDatabases: 1, nameOnly: true, authorizedDatabases: true })
+          .catch((err) => {
+            // Azure DocumentDB rejects `authorizedDatabases` as an unknown
+            // field. Only the names are read, so the bare command will do.
+            if (!/authorizedDatabases|nameOnly/.test(String(err?.message))) throw err;
+            return admin.command({ listDatabases: 1 });
+          });
         const names = (res.databases as { name: string }[]).map((d) => d.name);
         // System databases last, as the other drivers do.
         return names.sort(

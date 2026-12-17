@@ -61,7 +61,7 @@ export const ENGINE_OPTIONS: EngineOption[] = [
   {
     value: "mongodb",
     label: "MongoDB",
-    description: "MongoDB Community and Enterprise, MongoDB Atlas, replica sets",
+    description: "MongoDB Community and Enterprise, MongoDB Atlas, Azure DocumentDB (Cosmos DB for MongoDB vCore)",
     defaultPort: 27017,
     serverPlaceholder: "localhost",
     systemDatabases: ["admin", "local", "config"],
@@ -85,7 +85,7 @@ export const ENGINE_OPTIONS: EngineOption[] = [
     supportsCaCertificate: true,
     defaultEncrypt: true,
     note:
-      "DocumentDB support follows AWS's documented differences from MongoDB and has not been " +
+      "For Azure DocumentDB, choose MongoDB instead. Amazon DocumentDB support follows AWS's documented differences from MongoDB and has not been " +
       "tested against a live cluster. Clusters are reachable only from inside their VPC; " +
       "paste the Amazon RDS CA bundle below to verify TLS.",
   },

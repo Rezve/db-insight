@@ -85,6 +85,16 @@ the UI hides the rest — see [Engine support](#engine-support).
   refused, including inside `$lookup` / `$unionWith` / `$facet`). MongoDB has no
   engine-level read-only mode, so for a hard guarantee connect with a read-only user.
 
+### Azure DocumentDB
+
+Azure DocumentDB (formerly Azure Cosmos DB for MongoDB vCore) is a different product from
+Amazon DocumentDB. Choose the **MongoDB** engine and paste the connection string from the
+Azure portal, replacing its password placeholder or typing the password into the form.
+Alternatively enter `<cluster>.global.mongocluster.cosmos.azure.com` as the server and
+leave the port empty. TLS, SCRAM-SHA-256 and `retryWrites=false` are applied automatically.
+Your client IP must be allowed in the cluster's networking settings. Microsoft Entra ID
+authentication is not supported.
+
 ### Amazon DocumentDB
 
 DocumentDB uses the same driver as MongoDB with different defaults: TLS on,
