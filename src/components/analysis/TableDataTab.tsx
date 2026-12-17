@@ -5,6 +5,7 @@ import { Play, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import ResultsTable from "@/components/editor/ResultsTable";
 import { useEngine } from "@/contexts/engine-context";
+import type { EjsonDocument } from "@/lib/ejson-view";
 import { splitTableRef } from "@/lib/table-ref";
 
 interface TableDataTabProps {
@@ -20,6 +21,8 @@ interface QueryResult {
   error?: string;
   lineNumber?: number;
   rowsAffected?: number[];
+  /** The unflattened documents, as canonical Extended JSON (MongoDB). */
+  documents?: (EjsonDocument | null)[];
 }
 
 // Compiled once at module level — lastIndex is reset inside highlightSQL before each use
@@ -234,7 +237,12 @@ export default function TableDataTab({ tableName }: TableDataTabProps) {
       </div>
 
       {/* Results */}
-      <ResultsTable result={result} loading={loading} resultSql={sqlRef.current} />
+      <ResultsTable
+        result={result}
+        loading={loading}
+        resultSql={sqlRef.current}
+        viewerClassName="max-h-[70vh]"
+      />
     </div>
   );
 }

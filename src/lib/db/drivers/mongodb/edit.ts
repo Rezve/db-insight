@@ -1,7 +1,7 @@
 import type { Document } from "mongodb";
 import { parseValueText } from "@/lib/mongo-shell/parser";
 import { splitTableRef } from "@/lib/table-ref";
-import type { GridEditRequest } from "../../types";
+import type { GridEditRequest, GridEditResult } from "../../types";
 import { materialize } from "./materialize";
 import { bsonTypeOf } from "./normalize";
 import type { MongoLib, MongoPoolState } from "./state";
@@ -102,17 +102,21 @@ function coerce(lib: MongoLib, field: string, text: string | null, existing: unk
   throw new Error(`"${field}" holds a ${bsonTypeOf(existing)} value, which cannot be edited in place`);
 }
 
-/** Applies each edit with `$set` on the document's `_id`. Returns documents matched. */
-export async function applyGridEdits(s: MongoPoolState, request: GridEditRequest): Promise<number> {
+/** Applies each edit with `$set` on the document's `_id`. */
+export async function applyGridEdits(s: MongoPoolState, request: GridEditRequest): Promise<GridEditResult> {
   const [database, name] = splitTableRef(request.table);
   if (database !== s.database || !name) throw new Error("Invalid collection");
   const collection = s.db.collection(name);
   const lib = s.lib;
 
   let matched = 0;
+  const saved: GridEditResult["saved"] = [];
   for (const update of request.updates) {
     const fields = Object.keys(update.set);
-    if (fields.length === 0) continue;
+    if (fields.length === 0) {
+      saved.push({});
+      continue;
+    }
 
     for (const field of fields) {
       if (field === "_id") throw new Error("_id cannot be changed");
@@ -144,6 +148,7 @@ export async function applyGridEdits(s: MongoPoolState, request: GridEditRequest
 
     const res = await collection.updateOne(filter, { $set: changes });
     matched += res.matchedCount;
+    saved.push(lib.BSON.EJSON.serialize(changes, { relaxed: false }));
   }
-  return matched;
+  return { matched, saved };
 }

@@ -135,6 +135,7 @@ export async function POST(req: NextRequest) {
         statistics: result.messages,
         planXml,
         planText,
+        ...(result.documents ? { documents: result.documents.slice(0, rows.length) } : {}),
         ...(result.editTarget
           ? {
               editTarget: {

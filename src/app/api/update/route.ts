@@ -70,8 +70,8 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ error: "Each update needs a row key" }, { status: 400 });
       }
       try {
-        const affected = await driver.applyGridEdits(pool, { table, updates: edits });
-        return NextResponse.json({ rowsAffected: [affected] });
+        const { matched, saved } = await driver.applyGridEdits(pool, { table, updates: edits });
+        return NextResponse.json({ rowsAffected: [matched], saved });
       } catch (err) {
         // Almost always a value that does not fit the field's type: the
         // caller's mistake, not a server fault.

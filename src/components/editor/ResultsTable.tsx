@@ -10,8 +10,17 @@ import {
   TooltipProvider,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
-import { AlertCircle, Save, X, Loader2 } from "lucide-react";
+import { AlertCircle, Braces, ListTree, Loader2, Save, Table2, X } from "lucide-react";
 import { useEngine } from "@/contexts/engine-context";
+import { useResultView, type ResultViewMode } from "@/hooks/use-result-view";
+import type { EjsonDocument } from "@/lib/ejson-view";
+import DocumentViewer, { INITIAL_FOLD, type FoldState } from "./DocumentViewer";
+
+const VIEW_MODES: { mode: ResultViewMode; label: string; icon: typeof Braces }[] = [
+  { mode: "json", label: "JSON", icon: Braces },
+  { mode: "tree", label: "Tree", icon: ListTree },
+  { mode: "table", label: "Table", icon: Table2 },
+];
 
 interface Column {
   name: string;
@@ -33,9 +42,13 @@ interface ResultsTableProps {
      * key in a WHERE clause (MongoDB's `_id`). `rowKeys[i]` identifies `rows[i]`.
      */
     editTarget?: { table: string; rowKeys: string[]; readOnlyColumns: string[] };
+    /** The unflattened documents, as canonical Extended JSON (MongoDB). */
+    documents?: (EjsonDocument | null)[];
   } | null;
   loading: boolean;
   resultSql?: string | null;
+  /** Extra classes for the JSON / tree view, e.g. a height limit. */
+  viewerClassName?: string;
 }
 
 interface IndexColumn {
@@ -86,9 +99,11 @@ export default function ResultsTable({
   result,
   loading,
   resultSql,
+  viewerClassName,
 }: ResultsTableProps) {
   const { capabilities } = useEngine();
   const isSql = capabilities.queryLanguage === "sql";
+  const { mode, setMode } = useResultView();
   const editTarget = capabilities.inlineEdit ? result?.editTarget : undefined;
   // rowIdx -> colName -> new value
   const [edits, setEdits] = useState<Map<number, Map<string, string | null>>>(
@@ -104,6 +119,9 @@ export default function ResultsTable({
   const [saveError, setSaveError] = useState<string | null>(null);
   // local working copy of rows — updated after successful saves
   const [localRows, setLocalRows] = useState<Record<string, unknown>[]>([]);
+  // unflattened counterpart of localRows, for the JSON and tree views
+  const [localDocs, setLocalDocs] = useState<(EjsonDocument | null)[]>([]);
+  const [fold, setFold] = useState<FoldState>(INITIAL_FOLD);
   // snapshot used to build WHERE clauses
   const originalRowsRef = useRef<Record<string, unknown>[]>([]);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -146,6 +164,8 @@ export default function ResultsTable({
     if (result?.rows) {
       originalRowsRef.current = result.rows;
       setLocalRows(result.rows);
+      setLocalDocs(result.documents ?? []);
+      setFold(INITIAL_FOLD);
       setEdits(new Map());
       setEditingCell(null);
       setSaveError(null);
@@ -219,6 +239,20 @@ export default function ResultsTable({
           originalRowsRef.current = next;
           return next;
         });
+        // The server reports what it stored, since it converts the edited text
+        // to each field's type.
+        const saved = data.saved as EjsonDocument[] | undefined;
+        if (saved) {
+          const rowIdxs = [...edits.keys()];
+          setLocalDocs((prev) => {
+            const next = [...prev];
+            rowIdxs.forEach((rowIdx, i) => {
+              const doc = next[rowIdx];
+              if (doc) next[rowIdx] = { ...doc, ...saved[i] };
+            });
+            return next;
+          });
+        }
         setEdits(new Map());
       }
     } catch {
@@ -304,8 +338,53 @@ export default function ResultsTable({
     );
   }
 
+  const hasDocuments = !!result.documents?.length;
+  const viewMode = hasDocuments ? mode : "table";
+
   return (
     <div className="overflow-auto h-full flex flex-col">
+      {hasDocuments && (
+        <div className="px-3 py-1 border-b flex items-center gap-2 flex-shrink-0">
+          <div role="group" aria-label="Result view" className="flex rounded-md border p-0.5">
+            {VIEW_MODES.map(({ mode: m, label, icon: Icon }) => (
+              <button
+                key={m}
+                type="button"
+                aria-pressed={viewMode === m}
+                onClick={() => setMode(m)}
+                className={`flex h-5 items-center gap-1 rounded px-2 text-xs transition-colors ${
+                  viewMode === m
+                    ? "bg-accent text-accent-foreground font-medium"
+                    : "text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                <Icon className="h-3 w-3" />
+                {label}
+              </button>
+            ))}
+          </div>
+          {viewMode !== "table" && (
+            <>
+              <Button
+                size="sm"
+                variant="ghost"
+                className="h-6 px-2 text-xs"
+                onClick={() => setFold({ depth: Infinity, overrides: new Map() })}
+              >
+                Expand all
+              </Button>
+              <Button
+                size="sm"
+                variant="ghost"
+                className="h-6 px-2 text-xs"
+                onClick={() => setFold({ depth: 0, overrides: new Map() })}
+              >
+                Collapse all
+              </Button>
+            </>
+          )}
+        </div>
+      )}
       {edits.size > 0 && (
         <div className="px-4 py-1.5 bg-blue-50 dark:bg-blue-900/20 border-b flex items-center gap-3 text-xs flex-shrink-0">
           <span className="text-blue-700 dark:text-blue-300">
@@ -349,7 +428,17 @@ export default function ResultsTable({
               `Showing the first ${result.rows.length.toLocaleString()} documents. Add a filter or .limit() to narrow the result.`}
         </div>
       )}
-      <div ref={scrollRef} className="overflow-auto flex-1">
+      {viewMode !== "table" && (
+        <DocumentViewer
+          key={viewMode}
+          documents={localDocs}
+          mode={viewMode}
+          fold={fold}
+          onFoldChange={setFold}
+          className={viewerClassName}
+        />
+      )}
+      <div ref={scrollRef} className={viewMode === "table" ? "overflow-auto flex-1" : "hidden"}>
         <TooltipProvider skipDelayDuration={0}>
           <table className="min-w-full text-sm border-collapse">
             <thead className="sticky top-0 bg-zinc-50 dark:bg-zinc-900 border-b">

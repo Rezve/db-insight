@@ -86,6 +86,13 @@ export interface GridEditRequest {
   updates: { key: string; set: Record<string, string | null> }[];
 }
 
+export interface GridEditResult {
+  /** Rows the edits matched. */
+  matched: number;
+  /** Per update, the stored values after type conversion, as canonical Extended JSON. */
+  saved: Record<string, unknown>[];
+}
+
 /**
  * Tells the data grid that a result's rows map one-to-one onto rows of `table`
  * and can be edited in place. `rowKeys[i]` identifies `rows[i]`.
@@ -115,6 +122,11 @@ export interface NeutralResult {
   recordsets?: Record<string, unknown>[][];
   /** Present when the driver can edit this result's rows in place (MongoDB `find`). */
   editTarget?: EditTarget;
+  /**
+   * The unflattened documents behind `rows`, one per row, as canonical Extended
+   * JSON. Null marks a document too large to send. Document databases only.
+   */
+  documents?: (Record<string, unknown> | null)[];
 }
 
 /** Opaque connection pool wrapper. `raw` is the driver's own pool object. */
@@ -369,7 +381,7 @@ export interface DbDriver {
   /** Executes a `PreparedQuery.native` operation. Only non-SQL drivers implement it. */
   runNative?(pool: PoolHandle, native: NativeOp): Promise<Record<string, unknown>[]>;
   /** Applies data-grid edits natively, for engines where an `UPDATE` cannot be built. */
-  applyGridEdits?(pool: PoolHandle, request: GridEditRequest): Promise<number>;
+  applyGridEdits?(pool: PoolHandle, request: GridEditRequest): Promise<GridEditResult>;
   /**
    * Throws `ReadOnlyViolation`-style errors when `text` is not a single
    * read-only statement. Replaces the SQL guard for non-SQL engines.

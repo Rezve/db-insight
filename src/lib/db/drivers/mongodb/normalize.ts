@@ -81,7 +81,8 @@ export function toCell(lib: MongoLib, value: unknown): unknown {
       return (value as { toHexString(): string }).toHexString();
     case "Int32":
     case "Double":
-      return (value as { valueOf(): number }).valueOf();
+      // Through the number branch, so NaN and Infinity become text.
+      return toCell(lib, (value as { valueOf(): number }).valueOf());
     case "Long": {
       const long = value as { toString(): string; toNumber(): number };
       const n = long.toNumber();
@@ -154,6 +155,24 @@ export function shapeDocuments(lib: MongoLib, docs: Document[]): ShapedRows {
   });
 
   return { columns: names.map((name) => ({ name, dataType: types.get(name) ?? "null" })), rows };
+}
+
+const MAX_DOCUMENTS_CHARS = 16_000_000;
+
+/**
+ * The documents themselves, for the JSON and tree views. Canonical Extended
+ * JSON, because the relaxed form rounds large longs and hides number types.
+ * A document that does not fit the size budget becomes null instead of being cut.
+ */
+export function serializeDocuments(lib: MongoLib, docs: Document[]): (Record<string, unknown> | null)[] {
+  let used = 0;
+  return docs.map((doc) => {
+    const serialized = lib.BSON.EJSON.serialize(doc, { relaxed: false }) as Record<string, unknown>;
+    const size = JSON.stringify(serialized).length;
+    if (used + size > MAX_DOCUMENTS_CHARS) return null;
+    used += size;
+    return serialized;
+  });
 }
 
 /** A single-row result, used for counts and write acknowledgements. */

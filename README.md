@@ -76,6 +76,10 @@ the UI hides the rest — see [Engine support](#engine-support).
   `ObjectId(...)`, `ISODate(...)`, `NumberLong(...)` and `NumberDecimal(...)`.
   Functions, operators, variables and `db.runCommand` are rejected. Collections whose
   names are not plain identifiers are written `db.getCollection("audit.events")`.
+- **Results.** Documents can be shown as coloured, foldable **JSON**, as a **Tree** of
+  field / value / type rows, or as a flat **Table**. The choice is remembered in the
+  browser. Values and whole documents can be copied in shell syntax; editing is done in
+  the table.
 - **Schema is inferred.** MongoDB has no declared schema, so the Schema tab, editor
   autocomplete and the MCP `get_schema` tool sample up to 1,000 documents per
   collection and report each field path, the types seen and how often it is present.

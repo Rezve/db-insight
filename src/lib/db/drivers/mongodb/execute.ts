@@ -10,7 +10,7 @@ import {
 import { parseScript } from "@/lib/mongo-shell/parser";
 import type { NeutralResult, PlanMode, PlanResult } from "../../types";
 import { materialize, materializeDocument } from "./materialize";
-import { shapeDocuments, shapeSummary } from "./normalize";
+import { serializeDocuments, shapeDocuments, shapeSummary } from "./normalize";
 import type { MongoPoolState } from "./state";
 
 /**
@@ -181,6 +181,13 @@ async function runCollectionStatement(
   const optionsArg = (index: number, allowed: string[]) =>
     args[index] ? pick(doc(index, `${method}() options`), allowed) : {};
 
+  /** A result of real documents, which the UI can also show unflattened. */
+  const documentResult = (docs: Document[]): NeutralResult => ({
+    ...result(shapeDocuments(lib, docs)),
+    // Read-only callers (MCP) only use the flat rows.
+    ...(options.readOnly ? {} : { documents: serializeDocuments(lib, docs) }),
+  });
+
   switch (method) {
     case "find":
     case "findOne": {
@@ -209,7 +216,8 @@ async function runCollectionStatement(
         ...(settings.comment !== undefined ? { comment: settings.comment } : {}),
         // Pushed to the server, so an unbounded find() does not read the collection.
         limit: userLimit && userLimit > 0 ? Math.min(userLimit, cap) : cap,
-        promoteLongs: false,
+        // Raw BSON numbers, so int, long and double stay distinguishable.
+        promoteValues: false,
       });
 
       if (settings.explain) {
@@ -218,10 +226,9 @@ async function runCollectionStatement(
       }
 
       const docs = await drain(cursor, cap);
-      const shaped = shapeDocuments(lib, docs);
       const editable = docs.length > 0 && docs.every((d) => "_id" in d);
       return {
-        ...result(shaped),
+        ...documentResult(docs),
         ...(editable
           ? {
               editTarget: {
@@ -238,7 +245,7 @@ async function runCollectionStatement(
     case "aggregate": {
       const pipeline = pipelineOf(s, args[0]);
       const extra = optionsArg(1, ["allowDiskUse", "collation", "hint", "maxTimeMS", "comment", "let"]);
-      const cursor = collection.aggregate(pipeline, { ...timed, ...extra, promoteLongs: false });
+      const cursor = collection.aggregate(pipeline, { ...timed, ...extra, promoteValues: false });
 
       if (settings.explain) {
         const plan = await cursor.explain(settings.explain as never);
@@ -249,7 +256,7 @@ async function runCollectionStatement(
       if (docs.length === 0 && writesOutput(pipeline)) {
         return result(shapeSummary(lib, { acknowledged: true, wroteWith: lastStageName(pipeline) }), 0);
       }
-      return result(shapeDocuments(lib, docs));
+      return documentResult(docs);
     }
 
     case "countDocuments":
@@ -268,18 +275,18 @@ async function runCollectionStatement(
       const field = args[0];
       if (!field || field.t !== "str") fail('distinct() expects a field name, e.g. distinct("status")');
       const values = await collection.distinct((field as { v: string }).v, doc(1, "The filter"), timed);
-      return result(shapeDocuments(lib, values.slice(0, cap).map((value) => ({ value }))));
+      return documentResult(values.slice(0, cap).map((value) => ({ value })));
     }
 
     case "getIndexes": {
       const indexes = await collection.listIndexes().toArray();
-      return result(shapeDocuments(lib, indexes));
+      return documentResult(indexes);
     }
 
     case "stats": {
       // A generic command takes its time limit inside the command document.
       const stats = await s.db.command({ collStats: name, ...timed });
-      return result(shapeSummary(lib, stats));
+      return documentResult([stats]);
     }
 
     case "insertOne": {

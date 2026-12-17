@@ -15,6 +15,7 @@ import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { Play, Clock, BarChart2, Network, GitCompare, Pin, PinOff, WandSparkles, X, Check } from "lucide-react";
 import { format as formatSql } from "sql-formatter";
 import ResultsTable from "./ResultsTable";
+import type { EjsonDocument } from "@/lib/ejson-view";
 import StatisticsPanel from "./StatisticsPanel";
 import QueryPlanVisualizer from "./QueryPlanVisualizer";
 import QueryPlanText from "./QueryPlanText";
@@ -61,6 +62,8 @@ interface QueryResult {
   planText?: string;
   /** Set when the rows can be edited in place by key (see ResultsTable). */
   editTarget?: { table: string; rowKeys: string[]; readOnlyColumns: string[] };
+  /** The unflattened documents, as canonical Extended JSON (MongoDB). */
+  documents?: (EjsonDocument | null)[];
 }
 
 interface SqlEditorProps {
