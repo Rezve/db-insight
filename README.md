@@ -305,7 +305,7 @@ Use the Small sample size for initial exploration on large tables. Full scans on
 | Styling | Tailwind CSS v4 + shadcn/ui |
 | Editor | Monaco Editor with SQL and mongosh-syntax autocomplete |
 | Charts | Recharts |
-| Database | mssql v11 (SQL Server / Azure SQL), pg (PostgreSQL), mysql2 (MySQL), mongodb v6 (MongoDB / DocumentDB) |
+| Database | mssql v11 (SQL Server / Azure SQL), pg (PostgreSQL), mysql2 (MySQL), mongodb v7 (MongoDB / DocumentDB) |
 | Local storage | better-sqlite3 (saved connections, editor tabs, query history) |
 | Session | iron-session (encrypted cookie, server-side pool store) |
 | Encryption | AES-256-GCM (saved connection passwords) |
